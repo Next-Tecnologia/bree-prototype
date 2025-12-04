@@ -1,0 +1,173 @@
+export type StationStatus = 'active' | 'idle' | 'waiting';
+export interface Station {
+  id: string;
+  name: string;
+  status: StationStatus;
+  currentProduct?: string;
+  productsProcessedToday: number;
+  averageTime: string;
+  efficiency?: number;
+  bottleneck?: boolean;
+  queueCount?: number;
+}
+export interface Product {
+  code: string;
+  model: string;
+  coilCount: number;
+  specifications: {
+    voltage: string;
+    capacitance: string;
+    fuseLink: boolean;
+  };
+  currentStation: string;
+  startTime?: Date;
+  history: OperationHistory[];
+}
+export interface OperationHistory {
+  station: string;
+  startTime: Date;
+  endTime?: Date;
+  operator: string;
+  status: 'in-progress' | 'completed' | 'failed';
+  notes?: string;
+}
+export interface TestResult {
+  timestamp: Date;
+  result: 'approved' | 'rejected';
+  voltage: number;
+  leakage: number;
+  notes?: string;
+}
+export interface Project {
+  piNumber: string;
+  item: string;
+  customerName: string;
+  model: string;
+  totalCoils: number;
+  producedCoils: number;
+  coilsWithFuseLink: number;
+  specifications: {
+    voltage: string;
+    capacitance: string;
+    coilsPerCapacitor: number;
+    hasFuseLink: boolean;
+  };
+  startDate: Date;
+  targetDate?: Date;
+  status: 'in-progress' | 'completed' | 'paused' | 'planned';
+  deliveryDate?: Date;
+  quantity?: number;
+  stationTimes?: StationTime[];
+}
+export interface StationTime {
+  stationId: string;
+  stationName: string;
+  timePerUnit: number; // minutes per unit
+  setupTime?: number; // minutes
+}
+export interface ProductionSchedule {
+  id: string;
+  projectId: string;
+  projectName: string;
+  customerName: string;
+  quantity: number;
+  deliveryDate: Date;
+  suggestedStartDate: Date;
+  estimatedEndDate: Date;
+  stationSchedules: StationScheduleItem[];
+  status: 'planned' | 'in-progress' | 'completed' | 'delayed';
+  conflicts?: ScheduleConflict[];
+}
+export interface StationScheduleItem {
+  stationId: string;
+  stationName: string;
+  startDate: Date;
+  endDate: Date;
+  shiftsRequired: number;
+  capacityUsed: number; // percentage
+}
+export interface ScheduleConflict {
+  stationId: string;
+  date: Date;
+  reason: string;
+  severity: 'low' | 'medium' | 'high';
+}
+export interface WorkItem {
+  id: string;
+  piNumber: string;
+  item: string;
+  sequence: number;
+  customerName: string;
+  model: string;
+  coilCodes?: string[];
+  currentStation: string;
+  status: 'in-progress' | 'completed' | 'failed' | 'burned';
+  startTime: Date;
+  completedStations: string[];
+  history: OperationHistory[];
+  testHistory?: TestHistory[];
+}
+export interface TestHistory {
+  timestamp: Date;
+  result: 'approved' | 'rejected';
+  operator: string;
+  notes?: string;
+  canRecover: boolean;
+}
+export interface BurnRecord {
+  workItemId: string;
+  station: string;
+  timestamp: Date;
+  operator: string;
+  failureType?: string;
+  recovered: boolean;
+  notes?: string;
+}
+export interface BatchOperation {
+  id: string;
+  stationId: string;
+  workItemIds: string[];
+  operatorId: string;
+  startTime: Date;
+  endTime?: Date;
+  duration?: number;
+  countdownDuration?: number;
+  status: 'in-progress' | 'completed';
+}
+export interface StationQueue {
+  stationId: string;
+  waitingItems: WorkItem[];
+  inProgressItems: WorkItem[];
+  completedToday: number;
+}
+export interface Operator {
+  id: string;
+  name: string;
+  badge: string;
+}
+export interface Machine {
+  id: string;
+  name: string;
+  type: string;
+  status: 'available' | 'in-use' | 'maintenance';
+}
+export interface CoilProduction {
+  id: string;
+  projectPiNumber: string;
+  projectItem: string;
+  operatorId: string;
+  machineId: string;
+  timestamp: Date;
+  quantity: number;
+  hasFuseLink?: boolean;
+}
+export interface Alert {
+  id: string;
+  type: 'bottleneck' | 'delay' | 'quality' | 'maintenance' | 'estufa-complete';
+  station: string;
+  message: string;
+  timestamp: Date;
+  severity: 'low' | 'medium' | 'high';
+}
+export const FAILURE_TYPES = ['Curto-circuito', 'Fuga de corrente', 'Capacitância fora da especificação', 'Resistência de isolamento baixa', 'Vazamento de óleo', 'Dano físico', 'Outro'] as const;
+export type FailureType = (typeof FAILURE_TYPES)[number];
