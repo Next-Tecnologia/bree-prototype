@@ -1,4 +1,66 @@
 export type StationStatus = 'active' | 'idle' | 'waiting';
+
+export interface ProductionDocument {
+  id: string;
+  title: string;
+  type: 'PDF' | 'Image' | 'Link';
+  url: string;
+  category: 'Ordem de Produção' | 'Desenho Técnico' | 'Instrução de Trabalho' | 'Procedimento' | 'Outro';
+}
+
+export interface MaterialLayer {
+  position: number;
+  material: string;
+  type: string;
+  code: string;
+  quantity: string;
+}
+
+export interface WindingSpecs {
+  aluminumLength: string;
+  axisDiameter: string;
+  materialDisposition: MaterialLayer[];
+  materialObservation: string;
+  sectionFeatures: {
+    voltsPerSection: string;
+    dryCapacitance: string;
+    spaceFactor: string;
+    turns: string;
+    frequency: string;
+  };
+  appliedVoltageTest: {
+    dcVoltage5s: string;
+    maxThickness: string;
+  };
+  dimensions: {
+    image: string;
+    quotas: {
+      [key: string]: string;
+    };
+  };
+  coreFeatures: {
+    assemblyDrawing: string;
+    seriesGroups: string;
+    parallelGroups: string;
+    dryCapacitance: string;
+    sideWedge: string;
+    sidePlate: string;
+  };
+  capacitorFeatures: {
+    type: string;
+    power: string;
+    voltage: string;
+    frequency: string;
+    bushingType1: string;
+    bushingQty1: number;
+    bushingType2: string;
+    bushingQty2: number;
+    handleHeight: string;
+    nbi: string;
+    capacitorCode: string;
+  };
+}
+
 export interface Station {
   id: string;
   name: string;
@@ -9,6 +71,7 @@ export interface Station {
   efficiency?: number;
   bottleneck?: boolean;
   queueCount?: number;
+  documents?: ProductionDocument[];
 }
 export interface Product {
   code: string;
@@ -58,6 +121,8 @@ export interface Project {
   deliveryDate?: Date;
   quantity?: number;
   stationTimes?: StationTime[];
+  documents?: ProductionDocument[];
+  windingSpecs?: WindingSpecs;
 }
 export interface StationTime {
   stationId: string;

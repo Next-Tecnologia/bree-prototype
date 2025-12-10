@@ -1,4 +1,5 @@
-import React, { useState, Component } from 'react';
+import React from 'react';
+import { Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { Dashboard } from './pages/Dashboard';
 import { StationView } from './pages/StationView';
 import { BobinagemStationV2 } from './pages/BobinagemStationV2';
@@ -9,119 +10,92 @@ import { SoldaComponentesStation } from './pages/SoldaComponentesStation';
 import { MontagemCaixaStationV2 } from './pages/MontagemCaixaStationV2';
 import { TesteSecoStationV2 } from './pages/TesteSecoStationV2';
 import { SoldaTampaStation } from './pages/SoldaTampaStation';
-import { MaquinaImpregnacaoStation } from './pages/MaquinaImpregnacaoStation';
-import { AutoclaveStation } from './pages/AutoclaveStation';
+import { MaquinaImpregnacaoStationV2 } from './pages/MaquinaImpregnacaoStationV2';
+import { AutoclaveStationV2 } from './pages/AutoclaveStationV2';
 import { GenericTimerStation } from './pages/GenericTimerStation';
-import { EstufaStation } from './pages/EstufaStation';
-import { LaboratorioStation } from './pages/LaboratorioStation';
+import { EstufaStationV2 } from './pages/EstufaStationV2';
+import { LaboratorioStationV2 } from './pages/LaboratorioStationV2';
+import { PinturaStation } from './pages/PinturaStation';
+import { EmbalagemStation } from './pages/EmbalagemStation';
 import { ProductionPlanning } from './pages/ProductionPlanning';
-type ViewType = 'dashboard' | 'planning' | 'bobinagem' | 'solda-elo' | 'montagem-nucleo' | 'solda-aluminio' | 'solda-componentes' | 'montagem-caixa' | 'teste-seco' | 'solda-tampa' | 'maquina-impregnacao' | 'autoclave' | 'estufa' | 'laboratorio' | 'pintura' | 'embalagem' | 'station';
+
+// Wrapper components to handle navigation props
+const StationWrapper = ({ Component, ...props }: { Component: React.ComponentType<any> } & any) => {
+  const navigate = useNavigate();
+  return <Component onBack={() => navigate('/')} {...props} />;
+};
+
+const GenericStationWrapper = () => {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  // Map IDs to names if needed, or pass ID
+  const nameMap: Record<string, string> = {
+    // 'embalagem': 'Embalagem' - Moved to dedicated page
+  };
+  return <GenericTimerStation stationId={id!} stationName={nameMap[id!] || id!} onBack={() => navigate('/')} />;
+};
+
+const StationViewWrapper = () => {
+  const { id } = useParams();
+  const navigate = useNavigate();
+  return <StationView stationId={id!} onBack={() => navigate('/')} />;
+};
+
 export function App() {
-  const [currentView, setCurrentView] = useState<ViewType>('dashboard');
-  const [selectedStation, setSelectedStation] = useState<{
-    id: string;
-    name: string;
-  } | null>(null);
+  const navigate = useNavigate();
+
   const handleStationClick = (stationId: string) => {
-    const stationMap: Record<string, {
-      view: ViewType;
-      name: string;
-    }> = {
-      bobinagem: {
-        view: 'bobinagem',
-        name: 'Bobinagem'
-      },
-      'solda-elo': {
-        view: 'solda-elo',
-        name: 'Solda do Elo Fusível'
-      },
-      'montagem-nucleo': {
-        view: 'montagem-nucleo',
-        name: 'Montagem do Núcleo'
-      },
-      'solda-aluminio': {
-        view: 'solda-aluminio',
-        name: 'Solda do Alumínio'
-      },
-      'solda-componentes': {
-        view: 'solda-componentes',
-        name: 'Solda dos Componentes'
-      },
-      'montagem-caixa': {
-        view: 'montagem-caixa',
-        name: 'Montagem na Caixa'
-      },
-      'teste-seco': {
-        view: 'teste-seco',
-        name: 'Teste a Seco'
-      },
-      'solda-tampa': {
-        view: 'solda-tampa',
-        name: 'Solda da Tampa'
-      },
-      'maquina-impregnacao': {
-        view: 'maquina-impregnacao',
-        name: 'Máquina de Impregnação'
-      },
-      autoclave: {
-        view: 'autoclave',
-        name: 'Autoclave'
-      },
-      estufa: {
-        view: 'estufa',
-        name: 'Estufa'
-      },
-      laboratorio: {
-        view: 'laboratorio',
-        name: 'Laboratório'
-      },
-      pintura: {
-        view: 'pintura',
-        name: 'Pintura'
-      },
-      embalagem: {
-        view: 'embalagem',
-        name: 'Embalagem'
-      }
+    const routeMap: Record<string, string> = {
+      'bobinagem': '/bobinagem',
+      'solda-elo': '/solda-elo',
+      'montagem-nucleo': '/montagem-nucleo',
+      'solda-aluminio': '/solda-aluminio',
+      'solda-componentes': '/solda-componentes',
+      'montagem-caixa': '/montagem-caixa',
+      'teste-seco': '/teste-seco',
+      'solda-tampa': '/solda-tampa',
+      'maquina-impregnacao': '/maquina-impregnacao',
+      'autoclave': '/autoclave',
+      'estufa': '/estufa',
+      'laboratorio': '/laboratorio',
+      'pintura': '/pintura',
+      'embalagem': '/embalagem'
     };
-    const station = stationMap[stationId];
-    if (station) {
-      setCurrentView(station.view);
-      setSelectedStation({
-        id: stationId,
-        name: station.name
-      });
+
+    const route = routeMap[stationId];
+    if (route) {
+      navigate(route);
     } else {
-      setCurrentView('station');
-      setSelectedStation({
-        id: stationId,
-        name: stationId
-      });
+      navigate(`/view/${stationId}`);
     }
   };
-  const handleBack = () => {
-    setCurrentView('dashboard');
-    setSelectedStation(null);
-  };
-  const handlePlanningClick = () => {
-    setCurrentView('planning');
-  };
-  return <div className="w-full min-h-screen">
-      {currentView === 'dashboard' && <Dashboard onStationClick={handleStationClick} onPlanningClick={handlePlanningClick} />}
-      {currentView === 'planning' && <ProductionPlanning onBack={handleBack} />}
-      {currentView === 'bobinagem' && <BobinagemStationV2 onBack={handleBack} />}
-      {currentView === 'solda-elo' && <SoldaEloStationV2 onBack={handleBack} />}
-      {currentView === 'montagem-nucleo' && <MontagemNucleoStationV2 onBack={handleBack} />}
-      {currentView === 'solda-aluminio' && <SoldaAluminioStationV2 onBack={handleBack} />}
-      {currentView === 'solda-componentes' && <SoldaComponentesStation onBack={handleBack} />}
-      {currentView === 'montagem-caixa' && <MontagemCaixaStationV2 onBack={handleBack} />}
-      {currentView === 'teste-seco' && <TesteSecoStationV2 onBack={handleBack} />}
-      {currentView === 'solda-tampa' && <SoldaTampaStation onBack={handleBack} />}
-      {currentView === 'maquina-impregnacao' && <MaquinaImpregnacaoStation onBack={handleBack} />}
-      {currentView === 'autoclave' && <AutoclaveStation onBack={handleBack} />}
-      {currentView === 'estufa' && <EstufaStation onBack={handleBack} />}
-      {currentView === 'laboratorio' && <LaboratorioStation onBack={handleBack} />}
-      {(currentView === 'pintura' || currentView === 'embalagem') && selectedStation && <GenericTimerStation stationId={selectedStation.id} stationName={selectedStation.name} onBack={handleBack} />}
-      {currentView === 'station' && selectedStation && <StationView stationId={selectedStation.id} onBack={handleBack} />}
-    </div>;
+
+  return (
+    <div className="w-full min-h-screen">
+      <Routes>
+        <Route path="/" element={<Dashboard onStationClick={handleStationClick} onPlanningClick={() => navigate('/planning')} />} />
+        <Route path="/planning" element={<StationWrapper Component={ProductionPlanning} />} />
+        
+        {/* Specific Stations */}
+        <Route path="/bobinagem" element={<StationWrapper Component={BobinagemStationV2} />} />
+        <Route path="/solda-elo" element={<StationWrapper Component={SoldaEloStationV2} />} />
+        <Route path="/montagem-nucleo" element={<StationWrapper Component={MontagemNucleoStationV2} />} />
+        <Route path="/solda-aluminio" element={<StationWrapper Component={SoldaAluminioStationV2} />} />
+        <Route path="/solda-componentes" element={<StationWrapper Component={SoldaComponentesStation} />} />
+        <Route path="/montagem-caixa" element={<StationWrapper Component={MontagemCaixaStationV2} />} />
+        <Route path="/teste-seco" element={<StationWrapper Component={TesteSecoStationV2} />} />
+        <Route path="/solda-tampa" element={<StationWrapper Component={SoldaTampaStation} />} />
+        <Route path="/maquina-impregnacao" element={<StationWrapper Component={MaquinaImpregnacaoStationV2} />} />
+        <Route path="/autoclave" element={<StationWrapper Component={AutoclaveStationV2} />} />
+        <Route path="/estufa" element={<StationWrapper Component={EstufaStationV2} />} />
+        <Route path="/laboratorio" element={<StationWrapper Component={LaboratorioStationV2} />} />
+        <Route path="/pintura" element={<StationWrapper Component={PinturaStation} />} />
+        <Route path="/embalagem" element={<StationWrapper Component={EmbalagemStation} />} />
+
+        {/* Generic Stations */}
+        <Route path="/station/:id" element={<GenericStationWrapper />} />
+        <Route path="/view/:id" element={<StationViewWrapper />} />
+      </Routes>
+    </div>
+  );
 }

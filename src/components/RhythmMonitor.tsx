@@ -32,8 +32,8 @@ export function RhythmMonitor({
         return <TrendingDown className="w-5 h-5" />;
     }
   };
-  return <div className="bg-[#1a1a1a] p-4 rounded-lg">
-      <div className="text-[#a0a0a0] text-xs mb-2">{label}</div>
+  return <div className="bg-[#1a1a1a] p-4 rounded-lg h-full flex flex-col justify-between">
+      <div className="text-[#a0a0a0] text-xs mb-2 uppercase tracking-wide">{label}</div>
       <div className="flex items-center justify-between">
         <div>
           <div className={`${getStatusColor()} font-bold text-2xl`}>

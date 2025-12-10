@@ -1,6 +1,97 @@
-import { Station, Project, Operator, Machine, Alert } from '../types';
+import { Station, Project, Operator, Machine, Alert, ProductionDocument, WindingSpecs } from '../types';
+
+export const MOCK_DOCUMENTS: ProductionDocument[] = [
+  {
+    id: 'doc1',
+    title: 'Ordem de Produção 55879',
+    type: 'PDF',
+    url: '#', // Em produção, seria uma URL real
+    category: 'Ordem de Produção'
+  },
+  {
+    id: 'doc2',
+    title: 'Desenho Técnico C-440V',
+    type: 'PDF',
+    url: '#',
+    category: 'Desenho Técnico'
+  },
+  {
+    id: 'doc3',
+    title: 'IT-001 - Bobinagem Padrão',
+    type: 'PDF',
+    url: '#',
+    category: 'Instrução de Trabalho'
+  },
+  {
+    id: 'doc4',
+    title: 'POP-05 - Segurança em Máquinas Rotativas',
+    type: 'PDF',
+    url: '#',
+    category: 'Procedimento'
+  }
+];
+
+export const MOCK_WINDING_SPECS: WindingSpecs = {
+  aluminumLength: '45.5m',
+  axisDiameter: '25mm',
+  materialDisposition: [
+    { position: 1, material: 'Alumínio', type: 'A3', code: 'AL-001', quantity: '1' },
+    { position: 2, material: 'Filme', type: 'A3', code: 'FL-002', quantity: '2' },
+    { position: 3, material: 'Filme', type: 'A3', code: 'FL-002', quantity: '2' },
+    { position: 5, material: 'Alumínio', type: 'A3', code: 'AL-001', quantity: '1' },
+    { position: 6, material: 'Filme', type: 'A3', code: 'FL-002', quantity: '2' },
+    { position: 7, material: 'Filme', type: 'A3', code: 'FL-002', quantity: '2' }
+  ],
+  materialObservation: 'Superfície rugosa ou sem brilho voltada para baixo',
+  sectionFeatures: {
+    voltsPerSection: '440V',
+    dryCapacitance: '8.33 uF',
+    spaceFactor: '0.92',
+    turns: '125',
+    frequency: '60Hz'
+  },
+  appliedVoltageTest: {
+    dcVoltage5s: '2150V',
+    maxThickness: '45mm'
+  },
+  dimensions: {
+    image: 'bobina.png',
+    quotas: {
+      'A': '120mm',
+      'B': '110mm',
+      'C': '100mm',
+      'D': '90mm',
+      'E': '80mm',
+      'F': '70mm',
+      'G': '60mm',
+    }
+  },
+  coreFeatures: {
+    assemblyDrawing: 'DES-00123',
+    seriesGroups: '3',
+    parallelGroups: '2',
+    dryCapacitance: '8.33 uF',
+    sideWedge: 'Calço A',
+    sidePlate: 'Placa B',
+  },
+  capacitorFeatures: {
+    type: 'MH',
+    power: '100KVAR',
+    voltage: '7960V',
+    frequency: '60 hz',
+    bushingType1: 'G457',
+    bushingQty1: 2,
+    bushingType2: '',
+    bushingQty2: 0,
+    handleHeight: '130mm',
+    nbi: '34 /110 KV',
+    capacitorCode: '4876250',
+  }
+};
+
 export const STATIONS: Station[] = [{
   id: 'bobinagem',
+  documents: [MOCK_DOCUMENTS[2], MOCK_DOCUMENTS[3]], // IT e POP específicos do posto
   name: 'Bobinagem',
   status: 'active',
   currentProduct: '55879-01',
@@ -125,7 +216,9 @@ export const MOCK_PROJECTS: Project[] = [{
   },
   startDate: new Date('2024-01-15'),
   targetDate: new Date('2024-02-28'),
-  status: 'in-progress'
+  status: 'in-progress',
+  documents: [MOCK_DOCUMENTS[0], MOCK_DOCUMENTS[1]], // OP e Desenho do projeto
+  windingSpecs: MOCK_WINDING_SPECS
 }, {
   piNumber: '55123',
   item: '01',

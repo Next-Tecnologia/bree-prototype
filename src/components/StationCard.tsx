@@ -1,78 +1,121 @@
 import React from 'react';
 import { Station } from '../types';
-import { Clock, Package } from 'lucide-react';
+import { Clock, Package, AlertTriangle, Play, Pause, Square } from 'lucide-react';
+
 interface StationCardProps {
   station: Station;
   onClick: () => void;
 }
+
 export function StationCard({
   station,
   onClick
 }: StationCardProps) {
-  const getStatusColor = () => {
-    switch (station.status) {
-      case 'active':
-        return 'bg-[#00ff88]';
-      case 'waiting':
-        return 'bg-[#ffd700]';
-      case 'idle':
-        return 'bg-[#4a4a4a]';
-    }
-  };
-  const getStatusText = () => {
-    switch (station.status) {
-      case 'active':
-        return 'ATIVO';
-      case 'waiting':
-        return 'AGUARDANDO';
-      case 'idle':
-        return 'OCIOSO';
-    }
-  };
-  return <button onClick={onClick} className="bg-[#2a2a2a] p-6 rounded-lg text-left w-full hover:bg-[#333333] transition-colors border-l-4 border-transparent hover:border-l-[#00ff88]">
-      <div className="flex items-start justify-between mb-4">
-        <h3 className="text-xl font-bold">{station.name}</h3>
-        <div className={`${getStatusColor()} px-3 py-1 rounded text-[#1a1a1a] text-xs font-bold`}>
-          {getStatusText()}
+  
+  // Status Logic
+  const isActive = station.status === 'active';
+  const isIdle = station.status === 'idle';
+  const isWaiting = station.status === 'waiting';
+
+  const statusColor = isActive ? 'text-[#00ff88]' : isWaiting ? 'text-[#ffd700]' : 'text-[#666]';
+  const statusBg = isActive ? 'bg-[#00ff88]/10' : isWaiting ? 'bg-[#ffd700]/10' : 'bg-[#333]';
+  const statusBorder = isActive ? 'border-[#00ff88]/20' : isWaiting ? 'border-[#ffd700]/20' : 'border-[#444]';
+
+  // Calculate "Health" based on Efficiency
+  const efficiency = station.efficiency || 0;
+  const healthColor = efficiency >= 90 ? 'bg-[#00ff88]' : efficiency >= 80 ? 'bg-[#0066ff]' : efficiency >= 60 ? 'bg-[#ffd700]' : 'bg-[#ff4444]';
+
+  return (
+    <button 
+      onClick={onClick} 
+      className="relative flex flex-col w-full text-left bg-[#1e1e1e] rounded-2xl border border-[#333] hover:border-[#555] transition-all group overflow-hidden h-full shadow-sm hover:shadow-md"
+    >
+      <div className="p-5 flex-1 flex flex-col w-full">
+        {/* Header */}
+        <div className="flex justify-between items-start mb-4">
+          <div className="flex-1 min-w-0 pr-4">
+            <h3 className="text-lg font-bold text-white leading-tight mb-2 truncate group-hover:text-[#00ff88] transition-colors">
+              {station.name}
+            </h3>
+            
+            <div className="flex flex-wrap gap-2">
+              <span className={`px-2 py-1 rounded-md text-[10px] font-bold uppercase tracking-wider border ${statusBg} ${statusColor} ${statusBorder}`}>
+                {isActive ? 'Em Operação' : isWaiting ? 'Aguardando' : 'Parado'}
+              </span>
+              
+              {station.bottleneck && (
+                <span className="flex items-center gap-1 text-[#ff4444] font-bold bg-[#ff4444]/10 px-2 py-1 rounded-md text-[10px] border border-[#ff4444]/20 animate-pulse">
+                  <AlertTriangle className="w-3 h-3" /> Gargalo
+                </span>
+              )}
+            </div>
+          </div>
+          
+          {/* Efficiency Indicator - Circular or Badge style */}
+          {isActive && (
+             <div className="flex flex-col items-center justify-center bg-[#252525] rounded-xl p-2 border border-[#333] min-w-[3.5rem]">
+               <div className={`text-xl font-bold leading-none ${
+                 efficiency >= 90 ? 'text-[#00ff88]' : 
+                 efficiency >= 80 ? 'text-[#0066ff]' : 
+                 efficiency >= 60 ? 'text-[#ffd700]' : 'text-[#ff4444]'
+               }`}>
+                 {efficiency}%
+               </div>
+               <div className="text-[9px] text-[#666] uppercase mt-1 font-bold">OEE</div>
+             </div>
+          )}
+        </div>
+
+        {/* Current Activity */}
+        <div className="mb-4 bg-[#252525] p-3 rounded-xl border border-[#333] w-full group-hover:border-[#444] transition-colors">
+          <div className="flex items-center justify-between mb-1">
+            <div className="text-[10px] text-[#666] uppercase font-bold">Produzindo</div>
+            {isActive && <Play className="w-3 h-3 text-[#00ff88] animate-pulse" />}
+            {isWaiting && <Pause className="w-3 h-3 text-[#ffd700]" />}
+            {isIdle && <Square className="w-3 h-3 text-[#555]" />}
+          </div>
+          <div className="text-sm font-mono text-white font-medium truncate">
+            {station.currentProduct || <span className="text-[#444] italic">Nenhum produto</span>}
+          </div>
+        </div>
+
+        {/* Metrics Grid */}
+        <div className="grid grid-cols-2 gap-3 mt-auto w-full">
+          <div className="bg-[#252525] p-2 rounded-lg border border-[#333]">
+            <div className="flex items-center gap-1.5 mb-0.5 text-[#666] text-[10px] uppercase font-bold">
+              <Clock className="w-3 h-3" /> Ciclo Médio
+            </div>
+            <div className="text-white font-bold text-sm">
+              {station.averageTime}
+            </div>
+          </div>
+          
+          <div className="bg-[#252525] p-2 rounded-lg border border-[#333]">
+            <div className="flex items-center gap-1.5 mb-0.5 text-[#666] text-[10px] uppercase font-bold">
+              <Package className="w-3 h-3" /> Produção
+            </div>
+            <div className="text-white font-bold text-sm">
+              {station.productsProcessedToday} <span className="text-[#555] font-normal text-xs">un</span>
+            </div>
+          </div>
+        </div>
+        
+        {/* Queue Info - Subtle */}
+        <div className="mt-3 flex items-center gap-2 text-xs w-full">
+          <div className={`h-1.5 w-1.5 rounded-full ${station.queueCount && station.queueCount > 0 ? 'bg-[#ffd700]' : 'bg-[#333]'}`}></div>
+          <span className="text-[#888]">Fila: <span className="text-white font-bold">{station.queueCount || 0}</span></span>
         </div>
       </div>
 
-      {station.currentProduct && <div className="text-sm text-[#a0a0a0] mb-4 font-mono">
-          Em produção:{' '}
-          <span className="text-white font-medium">
-            {station.currentProduct}
-          </span>
-        </div>}
-
-      <div className="grid grid-cols-3 gap-3 text-sm mb-4">
-        <div>
-          <div className="text-[#a0a0a0] text-xs mb-1">Processados</div>
-          <div className="text-white font-bold text-lg">
-            {station.productsProcessedToday}
-          </div>
+      {/* Slim Health Bar Bottom */}
+      {isActive && (
+        <div className="h-1 bg-[#252525] w-full">
+           <div 
+             className={`h-full ${healthColor} opacity-80`} 
+             style={{ width: `${efficiency}%` }}
+           />
         </div>
-        <div>
-          <div className="text-[#a0a0a0] text-xs mb-1">Tempo Médio</div>
-          <div className="text-white font-bold text-lg">
-            {station.averageTime}
-          </div>
-        </div>
-        <div>
-          <div className="text-[#a0a0a0] text-xs mb-1">Eficiência</div>
-          <div className="text-[#00ff88] font-bold text-lg">
-            {station.efficiency}%
-          </div>
-        </div>
-      </div>
-
-      {station.queueCount !== undefined && station.queueCount > 0 && <div className="flex items-center gap-2 bg-[#1a1a1a] px-3 py-2 rounded">
-          <Package className="w-4 h-4 text-[#ffd700]" />
-          <span className="text-[#a0a0a0] text-xs">Na fila:</span>
-          <span className="text-white font-bold">{station.queueCount}</span>
-        </div>}
-
-      {station.bottleneck && <div className="mt-3 bg-[#ff4444] bg-opacity-10 border border-[#ff4444] px-3 py-2 rounded">
-          <span className="text-[#ff4444] text-xs font-bold">⚠ GARGALO</span>
-        </div>}
-    </button>;
+      )}
+    </button>
+  );
 }

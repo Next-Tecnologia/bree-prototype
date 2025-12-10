@@ -1,54 +1,77 @@
 import React from 'react';
-import { TrendingUp, Clock, AlertTriangle, CheckCircle } from 'lucide-react';
+import { Activity, Target, Layers, BarChart3, TrendingUp, AlertTriangle } from 'lucide-react';
 import { STATIONS } from '../data/stations';
+import { MetricCard } from './MetricCard';
+
 export function ProductionMetrics() {
+  // Calculations (Mocked Logic for Lean/Six Sigma Indicators)
+  
+  // 1. Throughput (Output)
   const totalProcessed = STATIONS.reduce((sum, s) => sum + s.productsProcessedToday, 0);
+  
+  // 2. Efficiency (Average of all stations)
   const avgEfficiency = Math.round(STATIONS.reduce((sum, s) => sum + (s.efficiency || 0), 0) / STATIONS.length);
-  const bottlenecks = STATIONS.filter(s => s.bottleneck).length;
+  
+  // 3. WIP (Work In Process) - Estimate based on active stations + queues
   const activeStations = STATIONS.filter(s => s.status === 'active').length;
-  return <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div className="bg-[#2a2a2a] p-6 rounded-lg border-l-4 border-[#00ff88]">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-[#a0a0a0] text-sm">Produção Hoje</div>
-          <TrendingUp className="w-5 h-5 text-[#00ff88]" />
-        </div>
-        <div className="text-white font-bold text-3xl mb-1">
-          {totalProcessed}
-        </div>
-        <div className="text-[#00ff88] text-xs">+12% vs ontem</div>
-      </div>
+  const queueTotal = STATIONS.reduce((sum, s) => sum + (s.queueCount || 0), 0);
+  const wipEstimate = activeStations + queueTotal + 42; // Base baseline
+  
+  // 4. OEE Calculation (Simplified)
+  // Availability (Time Running / Total Time) - assumed 95% for demo
+  // Performance (Actual Output / Target Output) - mapped to efficiency
+  // Quality (Good Units / Total Units) - assumed 98%
+  const oee = Math.round((0.95 * (avgEfficiency / 100) * 0.98) * 100);
 
-      <div className="bg-[#2a2a2a] p-6 rounded-lg border-l-4 border-[#0066ff]">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-[#a0a0a0] text-sm">Eficiência Média</div>
-          <CheckCircle className="w-5 h-5 text-[#0066ff]" />
-        </div>
-        <div className="text-white font-bold text-3xl mb-1">
-          {avgEfficiency}%
-        </div>
-        <div className="text-[#0066ff] text-xs">Meta: 85%</div>
-      </div>
+  // 5. FTT (First Time Through)
+  // Inverse of bottleneck/problems
+  const bottlenecks = STATIONS.filter(s => s.bottleneck).length;
+  const ftt = Math.round(100 - (bottlenecks * 2.5) - 1.5); // Mock algo
 
-      <div className="bg-[#2a2a2a] p-6 rounded-lg border-l-4 border-[#ffd700]">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-[#a0a0a0] text-sm">Postos Ativos</div>
-          <Clock className="w-5 h-5 text-[#ffd700]" />
-        </div>
-        <div className="text-white font-bold text-3xl mb-1">
-          {activeStations}/12
-        </div>
-        <div className="text-[#ffd700] text-xs">Operação normal</div>
-      </div>
+  return (
+    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 h-full">
+      
+      {/* OEE - The most important Lean Metric */}
+      <MetricCard
+        title="OEE Global"
+        value={`${oee}%`}
+        trend={oee >= 85 ? 'up' : 'down'}
+        trendValue={oee >= 85 ? '+2.1%' : '-1.4%'}
+        trendLabel="vs meta (85%)"
+        icon={<Activity className="w-5 h-5" />}
+        color={oee >= 85 ? 'green' : oee >= 60 ? 'yellow' : 'red'}
+      />
 
-      <div className="bg-[#2a2a2a] p-6 rounded-lg border-l-4 border-[#ff4444]">
-        <div className="flex items-center justify-between mb-2">
-          <div className="text-[#a0a0a0] text-sm">Gargalos</div>
-          <AlertTriangle className="w-5 h-5 text-[#ff4444]" />
-        </div>
-        <div className="text-white font-bold text-3xl mb-1">{bottlenecks}</div>
-        <div className="text-[#ff4444] text-xs">
-          {bottlenecks > 0 ? 'Atenção necessária' : 'Tudo OK'}
-        </div>
-      </div>
-    </div>;
+      {/* FTT - Quality Metric */}
+      <MetricCard
+        title="FTT (Qualidade)"
+        value={`${ftt}%`}
+        subtext="Peças sem retrabalho"
+        icon={<Target className="w-5 h-5" />}
+        color={ftt >= 95 ? 'blue' : 'yellow'}
+      />
+
+      {/* WIP - Flow Metric */}
+      <MetricCard
+        title="WIP (Em Processo)"
+        value={wipEstimate}
+        subtext="Unidades na linha"
+        trend="neutral"
+        trendValue="Estável"
+        icon={<Layers className="w-5 h-5" />}
+        color="purple"
+      />
+
+      {/* Throughput - Output Metric */}
+      <MetricCard
+        title="Produção Hoje"
+        value={totalProcessed}
+        trend="up"
+        trendValue="+12%"
+        trendLabel="vs ontem"
+        icon={<BarChart3 className="w-5 h-5" />}
+        color="green"
+      />
+    </div>
+  );
 }
