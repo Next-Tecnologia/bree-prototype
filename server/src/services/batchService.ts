@@ -1,0 +1,384 @@
+/**
+ * SERVIÇO DE OPERAÇÕES EM LOTE
+ * 
+ * Contém toda a lógica de negócio relacionada a operações em lote.
+ * Gerencia processos como Estufa e Autoclave que processam múltiplos itens.
+ * 
+ * @module services/batchService
+ */
+
+import { supabase } from '../config/supabase.js';
+import {
+  BatchOperation,
+  StartBatchDTO,
+  FinishBatchDTO
+} from '../types/index.js';
+
+/**
+ * Inicia uma operação em lote
+ * 
+ * @param data - Dados da operação em lote
+ * @returns Operação em lote criada
+ */
+export async function startBatch(data: StartBatchDTO): Promise<BatchOperation> {
+  // Validações
+  if (!data.stationId || !data.operatorId) {
+    throw new Error('Estação e Operador são obrigatórios');
+  }
+
+  if (!data.workItemIds || data.workItemIds.length === 0) {
+    throw new Error('Pelo menos um work item deve ser fornecido');
+  }
+
+  // Verificar se todos os work_items existem
+  const { data: workItems, error: workItemsError } = await supabase
+    .from('work_items')
+    .select('id, status')
+    .in('id', data.workItemIds);
+
+  if (workItemsError) {
+    throw new Error(`Erro ao verificar work items: ${workItemsError.message}`);
+  }
+
+  if (!workItems || workItems.length !== data.workItemIds.length) {
+    throw new Error('Um ou mais work items não foram encontrados');
+  }
+
+  // Verificar se algum work_item já está em outro lote ativo
+  const { data: activeBatches, error: activeBatchesError } = await supabase
+    .from('batch_operations')
+    .select('work_item_ids')
+    .eq('status', 'in-progress');
+
+  if (activeBatchesError) {
+    throw new Error(`Erro ao verificar lotes ativos: ${activeBatchesError.message}`);
+  }
+
+  if (activeBatches && activeBatches.length > 0) {
+    const activeWorkItemIds = activeBatches.flatMap((batch: any) => batch.work_item_ids || []);
+    const duplicates = data.workItemIds.filter(id => activeWorkItemIds.includes(id));
+    
+    if (duplicates.length > 0) {
+      throw new Error(`Work items já estão em outro lote ativo: ${duplicates.join(', ')}`);
+    }
+  }
+
+  // Determinar countdown baseado na estação
+  let countdownSeconds = data.countdownSeconds;
+  
+  if (!countdownSeconds) {
+    // Valores padrão por estação
+    if (data.stationId === 'estufa') {
+      countdownSeconds = 14400; // 4 horas
+    } else if (data.stationId === 'autoclave') {
+      countdownSeconds = 7200; // 2 horas
+    } else {
+      countdownSeconds = 3600; // 1 hora (padrão)
+    }
+  }
+
+  // Criar operação em lote
+  const { data: batchOperation, error: batchError } = await supabase
+    .from('batch_operations')
+    .insert({
+      station_id: data.stationId,
+      operator_id: data.operatorId,
+      machine_id: data.machineId,
+      start_time: new Date().toISOString(),
+      countdown_duration_seconds: countdownSeconds,
+      status: 'in-progress',
+      work_item_ids: data.workItemIds
+    })
+    .select()
+    .single();
+
+  if (batchError) {
+    throw new Error(`Erro ao criar operação em lote: ${batchError.message}`);
+  }
+
+  // Atualizar status dos work_items para indicar que estão em processamento
+  const { error: updateError } = await supabase
+    .from('work_items')
+    .update({ 
+      current_station_id: data.stationId,
+      updated_at: new Date().toISOString()
+    })
+    .in('id', data.workItemIds);
+
+  if (updateError) {
+    console.error('Erro ao atualizar work_items:', updateError);
+  }
+
+  return batchOperation as BatchOperation;
+}
+
+/**
+ * Finaliza uma operação em lote
+ * 
+ * @param data - Dados para finalização
+ * @returns Operação em lote atualizada
+ */
+export async function finishBatch(data: FinishBatchDTO): Promise<BatchOperation> {
+  // Validações
+  if (!data.batchId) {
+    throw new Error('ID do lote é obrigatório');
+  }
+
+  // Buscar operação em lote
+  const { data: batch, error: batchError } = await supabase
+    .from('batch_operations')
+    .select('*')
+    .eq('id', data.batchId)
+    .single();
+
+  if (batchError || !batch) {
+    throw new Error('Operação em lote não encontrada');
+  }
+
+  if (batch.status === 'completed') {
+    throw new Error('Operação em lote já foi finalizada');
+  }
+
+  // Calcular duração
+  const startTime = new Date(batch.start_time);
+  const endTime = new Date();
+  const durationSeconds = Math.floor((endTime.getTime() - startTime.getTime()) / 1000);
+
+  // Atualizar operação em lote
+  const { data: updatedBatch, error: updateError } = await supabase
+    .from('batch_operations')
+    .update({
+      end_time: endTime.toISOString(),
+      duration_seconds: durationSeconds,
+      status: 'completed',
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', data.batchId)
+    .select()
+    .single();
+
+  if (updateError) {
+    throw new Error(`Erro ao finalizar lote: ${updateError.message}`);
+  }
+
+  // Atualizar status dos work_items (marcar como completos nesta estação)
+  if (batch.work_item_ids && batch.work_item_ids.length > 0) {
+    const { error: workItemsError } = await supabase
+      .from('work_items')
+      .update({ 
+        updated_at: new Date().toISOString()
+      })
+      .in('id', batch.work_item_ids);
+
+    if (workItemsError) {
+      console.error('Erro ao atualizar work_items:', workItemsError);
+    }
+  }
+
+  return updatedBatch as BatchOperation;
+}
+
+/**
+ * Busca status de uma operação em lote
+ * 
+ * @param batchId - ID da operação em lote
+ * @returns Status da operação com tempo restante
+ */
+export async function getBatchStatus(batchId: string): Promise<{
+  batch: BatchOperation;
+  elapsedSeconds: number;
+  remainingSeconds: number;
+  progress: number;
+  isComplete: boolean;
+}> {
+  // Buscar operação em lote
+  const { data: batch, error } = await supabase
+    .from('batch_operations')
+    .select('*')
+    .eq('id', batchId)
+    .single();
+
+  if (error || !batch) {
+    throw new Error('Operação em lote não encontrada');
+  }
+
+  // Calcular tempo decorrido
+  const startTime = new Date(batch.start_time);
+  const now = new Date();
+  const elapsedSeconds = Math.floor((now.getTime() - startTime.getTime()) / 1000);
+
+  // Calcular tempo restante
+  const countdownDuration = batch.countdown_duration_seconds || 0;
+  const remainingSeconds = Math.max(0, countdownDuration - elapsedSeconds);
+
+  // Calcular progresso (0-100%)
+  const progress = countdownDuration > 0 
+    ? Math.min(100, Math.round((elapsedSeconds / countdownDuration) * 100))
+    : 100;
+
+  // Verificar se está completo
+  const isComplete = batch.status === 'completed' || remainingSeconds === 0;
+
+  return {
+    batch: batch as BatchOperation,
+    elapsedSeconds,
+    remainingSeconds,
+    progress,
+    isComplete
+  };
+}
+
+/**
+ * Busca operações em lote ativas
+ * 
+ * @param stationId - ID da estação (opcional)
+ * @returns Lista de operações em lote ativas
+ */
+export async function getActiveBatches(stationId?: string): Promise<BatchOperation[]> {
+  let query = supabase
+    .from('batch_operations')
+    .select('*')
+    .eq('status', 'in-progress')
+    .order('start_time', { ascending: false });
+
+  if (stationId) {
+    query = query.eq('station_id', stationId);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    throw new Error(`Erro ao buscar lotes ativos: ${error.message}`);
+  }
+
+  return data as BatchOperation[];
+}
+
+/**
+ * Busca histórico de operações em lote
+ * 
+ * @param filters - Filtros opcionais
+ * @returns Lista de operações em lote
+ */
+export async function getBatchHistory(filters?: {
+  stationId?: string;
+  status?: 'in-progress' | 'completed';
+  startDate?: string;
+  endDate?: string;
+  limit?: number;
+}): Promise<BatchOperation[]> {
+  let query = supabase
+    .from('batch_operations')
+    .select('*')
+    .order('start_time', { ascending: false });
+
+  if (filters?.stationId) {
+    query = query.eq('station_id', filters.stationId);
+  }
+
+  if (filters?.status) {
+    query = query.eq('status', filters.status);
+  }
+
+  if (filters?.startDate) {
+    query = query.gte('start_time', filters.startDate);
+  }
+
+  if (filters?.endDate) {
+    query = query.lte('start_time', filters.endDate);
+  }
+
+  if (filters?.limit) {
+    query = query.limit(filters.limit);
+  }
+
+  const { data, error } = await query;
+
+  if (error) {
+    throw new Error(`Erro ao buscar histórico: ${error.message}`);
+  }
+
+  return data as BatchOperation[];
+}
+
+/**
+ * Cancela uma operação em lote (marca como completa sem processar)
+ * 
+ * @param batchId - ID da operação em lote
+ * @returns Operação em lote cancelada
+ */
+export async function cancelBatch(batchId: string): Promise<BatchOperation> {
+  // Buscar operação em lote
+  const { data: batch, error: batchError } = await supabase
+    .from('batch_operations')
+    .select('*')
+    .eq('id', batchId)
+    .single();
+
+  if (batchError || !batch) {
+    throw new Error('Operação em lote não encontrada');
+  }
+
+  if (batch.status === 'completed') {
+    throw new Error('Operação em lote já foi finalizada');
+  }
+
+  // Calcular duração
+  const startTime = new Date(batch.start_time);
+  const endTime = new Date();
+  const durationSeconds = Math.floor((endTime.getTime() - startTime.getTime()) / 1000);
+
+  // Atualizar operação em lote
+  const { data: updatedBatch, error: updateError } = await supabase
+    .from('batch_operations')
+    .update({
+      end_time: endTime.toISOString(),
+      duration_seconds: durationSeconds,
+      status: 'completed',
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', batchId)
+    .select()
+    .single();
+
+  if (updateError) {
+    throw new Error(`Erro ao cancelar lote: ${updateError.message}`);
+  }
+
+  return updatedBatch as BatchOperation;
+}
+
+/**
+ * Busca work_items de uma operação em lote
+ * 
+ * @param batchId - ID da operação em lote
+ * @returns Lista de work_items do lote
+ */
+export async function getBatchWorkItems(batchId: string): Promise<any[]> {
+  // Buscar operação em lote
+  const { data: batch, error: batchError } = await supabase
+    .from('batch_operations')
+    .select('work_item_ids')
+    .eq('id', batchId)
+    .single();
+
+  if (batchError || !batch) {
+    throw new Error('Operação em lote não encontrada');
+  }
+
+  if (!batch.work_item_ids || batch.work_item_ids.length === 0) {
+    return [];
+  }
+
+  // Buscar work_items
+  const { data: workItems, error: workItemsError } = await supabase
+    .from('work_items')
+    .select('*')
+    .in('id', batch.work_item_ids);
+
+  if (workItemsError) {
+    throw new Error(`Erro ao buscar work items: ${workItemsError.message}`);
+  }
+
+  return workItems || [];
+}

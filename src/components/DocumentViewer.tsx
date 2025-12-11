@@ -27,7 +27,9 @@ export function DocumentViewer({ documents, specs, isOpen, onClose }: DocumentVi
       url: ''
     });
   }
-  items.push(...documents);
+  if (documents && Array.isArray(documents)) {
+    items.push(...documents);
+  }
 
   // Resetar seleção quando abrir
   useEffect(() => {
@@ -40,13 +42,14 @@ export function DocumentViewer({ documents, specs, isOpen, onClose }: DocumentVi
               category: 'Especificação',
               url: ''
             });
-        } else if (documents.length > 0) {
+        } else if (documents && documents.length > 0) {
             setSelectedItem(documents[0]);
         } else {
             setSelectedItem(null);
         }
     }
-  }, [isOpen]); // Dependências reduzidas para evitar loops, focando na abertura
+  }, [isOpen, specs, documents]); // Adicionar dependências necessárias
+
 
   if (!isOpen) return null;
 

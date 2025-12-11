@@ -4,26 +4,27 @@ interface PauseDialogProps {
   onClose: () => void;
   onConfirm: (reason: string) => void;
 }
+// ✅ Categorias alinhadas com o schema do banco de dados
 const PAUSE_REASONS = [{
-  id: 'bathroom',
-  label: 'Banheiro',
-  icon: AlertCircle
+  id: 'Setup',
+  label: 'Setup',
+  icon: Wrench
 }, {
-  id: 'lunch',
-  label: 'Almoço',
-  icon: Utensils
-}, {
-  id: 'maintenance',
+  id: 'Maintenance',
   label: 'Manutenção',
   icon: Wrench
 }, {
-  id: 'break',
-  label: 'Pausa',
-  icon: Coffee
-}, {
-  id: 'other',
-  label: 'Outros',
+  id: 'Material',
+  label: 'Falta de Material',
   icon: AlertCircle
+}, {
+  id: 'Quality',
+  label: 'Problema de Qualidade',
+  icon: AlertCircle
+}, {
+  id: 'Other',
+  label: 'Outros',
+  icon: Coffee
 }];
 export function PauseDialog({
   onClose,
@@ -32,11 +33,12 @@ export function PauseDialog({
   const [selectedReason, setSelectedReason] = useState<string | null>(null);
   const [otherReason, setOtherReason] = useState('');
   const handleConfirm = () => {
-    if (selectedReason === 'other' && otherReason.trim()) {
+    if (selectedReason === 'Other' && otherReason.trim()) {
+      // ✅ Para 'Other', enviar descrição customizada
       onConfirm(otherReason);
     } else if (selectedReason) {
-      const reason = PAUSE_REASONS.find(r => r.id === selectedReason);
-      onConfirm(reason?.label || selectedReason);
+      // ✅ Para outras categorias, enviar o ID (que é a category do banco)
+      onConfirm(selectedReason);
     }
   };
   return <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 p-4">
@@ -61,7 +63,7 @@ export function PauseDialog({
         })}
         </div>
 
-        {selectedReason === 'other' && <div className="mb-6">
+        {selectedReason === 'Other' && <div className="mb-6">
             <label className="text-[#a0a0a0] text-sm mb-2 block">
               Descreva o motivo:
             </label>
@@ -72,7 +74,7 @@ export function PauseDialog({
           <button onClick={onClose} className="bg-[#4a4a4a] text-white py-3 rounded-lg font-bold hover:bg-[#5a5a5a] transition-colors">
             CANCELAR
           </button>
-          <button onClick={handleConfirm} disabled={!selectedReason || selectedReason === 'other' && !otherReason.trim()} className={`py-3 rounded-lg font-bold transition-colors ${selectedReason && (selectedReason !== 'other' || otherReason.trim()) ? 'bg-[#ffd700] text-[#1a1a1a] hover:bg-[#ffdd33]' : 'bg-[#3a3a3a] text-[#6a6a6a] cursor-not-allowed'}`}>
+          <button onClick={handleConfirm} disabled={!selectedReason || selectedReason === 'Other' && !otherReason.trim()} className={`py-3 rounded-lg font-bold transition-colors ${selectedReason && (selectedReason !== 'Other' || otherReason.trim()) ? 'bg-[#ffd700] text-[#1a1a1a] hover:bg-[#ffdd33]' : 'bg-[#3a3a3a] text-[#6a6a6a] cursor-not-allowed'}`}>
             CONFIRMAR PAUSA
           </button>
         </div>

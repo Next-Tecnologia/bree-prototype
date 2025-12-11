@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { StationCard } from '../components/StationCard';
 import { ProductionMetrics } from '../components/ProductionMetrics';
 import { ProductionTrendChart } from '../components/ProductionTrendChart';
 import { AlertsPanel } from '../components/AlertsPanel';
-import { STATIONS, MOCK_ALERTS, MOCK_PROJECTS } from '../data/stations';
-import { Filter, X, Calendar, Search, SlidersHorizontal, AlertOctagon } from 'lucide-react';
+import { MOCK_PROJECTS } from '../data/stations';
+import { Filter, X, Calendar, Search, SlidersHorizontal, AlertOctagon, RefreshCw } from 'lucide-react';
+import { api } from '../services/api';
 
 interface DashboardProps {
   onStationClick: (stationId: string) => void;
@@ -15,12 +16,63 @@ export function Dashboard({
   onStationClick,
   onPlanningClick
 }: DashboardProps) {
+  // Estados para dados da API
+  const [stations, setStations] = useState<any[]>([]);
+  const [alerts, setAlerts] = useState<any[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [lastUpdate, setLastUpdate] = useState<Date>(new Date());
+
+  // Estados de filtros
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [piItemFilter, setPiItemFilter] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'bottlenecks'>('grid');
 
-  const filteredStations = STATIONS.filter(station => {
+  // Função para buscar dados do backend
+  const fetchDashboardData = async (isManualRefresh = false) => {
+    try {
+      if (isManualRefresh) {
+        setIsRefreshing(true);
+      } else {
+        setIsLoading(true);
+      }
+      setError(null);
+
+      // Buscar dados em paralelo
+      const [stationsData, alertsData] = await Promise.all([
+        api.stations.getAll(),
+        api.alerts.getActive()
+      ]);
+
+      setStations(stationsData);
+      setAlerts(alertsData);
+      setLastUpdate(new Date());
+    } catch (err) {
+      console.error('Erro ao buscar dados do dashboard:', err);
+      setError('Erro ao carregar dados. Tentando novamente...');
+    } finally {
+      setIsLoading(false);
+      setIsRefreshing(false);
+    }
+  };
+
+  // Carregar dados iniciais
+  useEffect(() => {
+    fetchDashboardData();
+  }, []);
+
+  // Auto-refresh a cada 30 segundos
+  useEffect(() => {
+    const interval = setInterval(() => {
+      fetchDashboardData();
+    }, 30000); // 30 segundos
+
+    return () => clearInterval(interval);
+  }, []);
+
+  const filteredStations = stations.filter((station: any) => {
     const matchesStatus = statusFilter === 'all' || station.status === statusFilter;
     const matchesSearch = searchTerm === '' || station.name.toLowerCase().includes(searchTerm.toLowerCase());
     const matchesPiItem = piItemFilter === 'all' || (station.currentProduct && station.currentProduct.includes(piItemFilter));
@@ -61,7 +113,23 @@ export function Dashboard({
             </div>
           </div>
 
-          <div className="flex gap-3">
+          <div className="flex gap-3 items-center">
+             {/* Indicador de última atualização */}
+             <div className="text-xs text-[#666] hidden md:block">
+               Atualizado: {lastUpdate.toLocaleTimeString('pt-BR')}
+             </div>
+
+             {/* Botão de refresh manual */}
+             <button 
+               onClick={() => fetchDashboardData(true)}
+               disabled={isRefreshing}
+               className={`bg-[#2a2a2a] hover:bg-[#333] text-white px-4 py-2.5 rounded-lg font-medium transition-all flex items-center gap-2 border border-[#444] hover:border-[#666] ${isRefreshing ? 'opacity-50 cursor-not-allowed' : ''}`}
+               title="Atualizar dados"
+             >
+              <RefreshCw className={`w-4 h-4 ${isRefreshing ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Atualizar</span>
+            </button>
+
              <button 
                onClick={onPlanningClick} 
                className="bg-[#2a2a2a] hover:bg-[#333] text-white px-5 py-2.5 rounded-lg font-medium transition-all flex items-center gap-2 border border-[#444] hover:border-[#666]"
@@ -72,15 +140,47 @@ export function Dashboard({
           </div>
         </header>
 
-        {/* KPIs & Charts Section */}
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
-          <div className="space-y-6">
-            <ProductionMetrics />
+        {/* Erro de carregamento */}
+        {error && (
+          <div className="bg-[#ff4444]/10 border border-[#ff4444] rounded-xl p-4 flex items-center gap-3">
+            <AlertOctagon className="w-5 h-5 text-[#ff4444] flex-shrink-0" />
+            <div className="flex-1">
+              <p className="text-[#ff4444] font-medium">{error}</p>
+            </div>
+            <button 
+              onClick={() => fetchDashboardData(true)}
+              className="text-[#ff4444] hover:bg-[#ff4444]/10 px-3 py-1 rounded text-sm"
+            >
+              Tentar novamente
+            </button>
           </div>
-          <div>
-            <ProductionTrendChart />
+        )}
+
+        {/* Loading inicial */}
+        {isLoading && stations.length === 0 ? (
+          <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+            <div className="space-y-6">
+              <div className="bg-[#2a2a2a] rounded-xl border border-[#3a3a3a] p-6 animate-pulse">
+                <div className="h-32 bg-[#333] rounded"></div>
+              </div>
+            </div>
+            <div className="bg-[#2a2a2a] rounded-xl border border-[#3a3a3a] p-6 animate-pulse">
+              <div className="h-64 bg-[#333] rounded"></div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <>
+            {/* KPIs & Charts Section */}
+            <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
+              <div className="space-y-6">
+                <ProductionMetrics />
+              </div>
+              <div>
+                <ProductionTrendChart />
+              </div>
+            </div>
+          </>
+        )}
 
         {/* Controls & Filters Bar */}
         <section className="bg-[#1e1e1e] p-4 rounded-xl border border-[#333] flex flex-col xl:flex-row gap-4 justify-between items-start xl:items-center shadow-lg">
@@ -229,7 +329,7 @@ export function Dashboard({
                      <span className="text-xs text-[#888]">Crítico</span>
                   </div>
                </div>
-               <AlertsPanel alerts={MOCK_ALERTS} />
+               <AlertsPanel alerts={alerts} />
             </div>
           </div>
 

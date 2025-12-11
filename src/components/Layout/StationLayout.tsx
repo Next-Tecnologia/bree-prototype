@@ -2,10 +2,12 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowLeft, Users, Cpu, Package, FileText, Pause, Play, X, Barcode, ScanLine, AlertTriangle } from 'lucide-react';
 import { useStationLogic } from '../../hooks/useStationLogic';
-import { OPERATORS, MACHINES, MOCK_PROJECTS, STATIONS } from '../../data/stations';
+import { STATIONS } from '../../data/stations';
 import { DocumentViewer } from '../DocumentViewer';
 import { PauseDialog } from '../PauseDialog';
-import { Project } from '../../types';
+import { SessionRecoveryModal } from '../SessionRecoveryModal';
+import { Project, Operator, Machine } from '../../types';
+import { api } from '../../services/api';
 
 interface StationLayoutProps {
   title: string;
@@ -45,9 +47,43 @@ export function StationLayout({
   const [scannerError, setScannerError] = useState<string | null>(null);
   const scannerInputRef = useRef<HTMLInputElement>(null);
 
+  // Estados para dados do backend
+  const [operators, setOperators] = useState<Operator[]>([]);
+  const [machines, setMachines] = useState<Machine[]>([]);
+  const [backendProjects, setBackendProjects] = useState<Project[]>([]);
+  const [isLoadingData, setIsLoadingData] = useState(false);
+
+  // Session Recovery
+  const [showRecoveryModal, setShowRecoveryModal] = useState(false);
+  const [activeSessions, setActiveSessions] = useState<any[]>([]);
+
+  // Buscar dados do backend
+  useEffect(() => {
+    const fetchData = async () => {
+      setIsLoadingData(true);
+      try {
+        const [operatorsData, machinesData, projectsData] = await Promise.all([
+          api.operators.getActive(stationId),
+          api.machines.getAvailable(stationId),
+          api.projects.getActive(),
+        ]);
+        
+        setOperators(operatorsData);
+        setMachines(machinesData);
+        setBackendProjects(projectsData);
+      } catch (error) {
+        console.error('❌ Erro ao buscar dados:', error);
+      } finally {
+        setIsLoadingData(false);
+      }
+    };
+
+    fetchData();
+  }, [stationId]);
+
   // Filter Data
-  const availableMachines = MACHINES.filter(m => m.status === 'available' || m.status === 'in-use');
-  const projectsToDisplay = projects || MOCK_PROJECTS.filter(p => p.status === 'in-progress');
+  const availableMachines = machines.filter((m: Machine) => m.status === 'available' || m.status === 'in-use');
+  const projectsToDisplay = projects || backendProjects.filter((p: Project) => p.status === 'in-progress');
 
   // Documents
   const stationDocs = STATIONS.find(s => s.id === stationId)?.documents || [];
@@ -55,7 +91,7 @@ export function StationLayout({
   const allDocs = [...(logic.selectedProject ? projectDocs : []), ...stationDocs];
 
   const handlePauseConfirm = (reason: string) => {
-    logic.handlePause();
+    logic.handlePause(reason);
     setShowPauseDialog(false);
   };
 
@@ -115,9 +151,9 @@ export function StationLayout({
     const [, piNumber, item, sequenceStr] = match;
     const sequence = parseInt(sequenceStr, 10);
 
-    // Find project
-    const project = MOCK_PROJECTS.find(
-      p => p.piNumber === piNumber && p.item === item
+    // Find project in backend projects
+    const project = backendProjects.find(
+      (p: Project) => p.piNumber === piNumber && p.item === item
     );
 
     if (!project) {
@@ -213,10 +249,23 @@ export function StationLayout({
                         Operador
                       </label>
                       <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                        {OPERATORS.map(operator => (
+                        {operators.map((operator: Operator) => (
                           <button 
                             key={operator.id} 
-                            onClick={() => logic.handleOperatorSelect(operator)} 
+                            onClick={async () => {
+                              logic.handleOperatorSelect(operator);
+                              
+                              // Buscar sessões ativas
+                              try {
+                                const sessions = await api.production.getActiveSessions(operator.id);
+                                if (sessions.length > 0) {
+                                  setActiveSessions(sessions);
+                                  setShowRecoveryModal(true);
+                                }
+                              } catch (error) {
+                                console.error('❌ Erro ao buscar sessões ativas:', error);
+                              }
+                            }} 
                             className={`p-4 rounded-lg text-left transition-all h-24 flex flex-col justify-between ${
                               logic.selectedOperator?.id === operator.id 
                                 ? 'bg-[#00ff88] text-[#1a1a1a] border-2 border-[#00ff88] shadow-[0_0_20px_rgba(0,255,136,0.3)]' 
@@ -355,10 +404,10 @@ export function StationLayout({
 
                   <div className="grid grid-cols-1 gap-4">
                     {projectsToDisplay.length > 0 ? (
-                      projectsToDisplay.map(project => (
+                      projectsToDisplay.map((project: Project) => (
                         <button 
                           key={`${project.piNumber}-${project.item}`} 
-                          onClick={() => logic.handleProjectSelect(project)} 
+                          onClick={() => logic.handleProjectSelect(project, stationId)} 
                           className="w-full bg-[#1a1a1a] p-6 rounded-xl text-left hover:bg-[#222] transition-all border-2 border-[#3a3a3a] hover:border-[#00ff88] group relative overflow-hidden"
                         >
                           <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
@@ -372,8 +421,8 @@ export function StationLayout({
                               </div>
                               <div className="text-[#a0a0a0] text-lg">{project.model}</div>
                               <div className="flex gap-4 mt-3 text-sm">
-                                 <span className="bg-[#3a3a3a] px-2 py-1 rounded text-[#ccc]">{project.specifications.voltage}</span>
-                                 <span className="bg-[#3a3a3a] px-2 py-1 rounded text-[#ccc]">{project.specifications.capacitance}</span>
+                                 <span className="bg-[#3a3a3a] px-2 py-1 rounded text-[#ccc]">{project.specifications?.voltage || 'N/A'}</span>
+                                 <span className="bg-[#3a3a3a] px-2 py-1 rounded text-[#ccc]">{project.specifications?.capacitance || 'N/A'}</span>
                               </div>
                             </div>
                             <div className="text-right pl-8 border-l border-[#333]">
@@ -474,6 +523,104 @@ export function StationLayout({
           onClose={() => setIsDocsOpen(false)}
        />
        {showPauseDialog && <PauseDialog onClose={() => setShowPauseDialog(false)} onConfirm={handlePauseConfirm} />}
+       
+       {showRecoveryModal && (
+         <SessionRecoveryModal
+           sessions={activeSessions}
+           onRecover={async (session) => {
+             console.log('🔄 Recuperando sessão:', session);
+             console.log('📋 Projetos disponíveis:', backendProjects);
+             console.log('🔧 Máquinas disponíveis:', machines);
+             
+             // Buscar projeto completo
+             const project = backendProjects.find(
+               (p: Project) => {
+                 console.log('Comparando:', p.piNumber, session.projects?.pi_number, p.item, session.projects?.item);
+                 return p.piNumber === session.projects?.pi_number && p.item === session.projects?.item;
+               }
+             );
+             
+             // Buscar máquina completa - incluir todas as máquinas, não apenas disponíveis
+             const allMachines = machines; // Usar todas as máquinas, não filtradas
+             const machine = allMachines.find((m: Machine) => {
+               console.log('Comparando máquina:', m.id, session.machine_id);
+               return m.id === session.machine_id;
+             });
+             
+             console.log('🔍 Projeto encontrado:', project);
+             console.log('🔍 Máquina encontrada:', machine);
+             
+             if (project) {
+               // Se não encontrou a máquina, usar a primeira disponível ou null
+               const machineToUse = machine || (hideMachineSelection ? null : allMachines[0]);
+               
+               if (!hideMachineSelection && !machineToUse) {
+                 console.error('❌ Erro: Nenhuma máquina disponível');
+                 alert('Erro ao recuperar sessão: Nenhuma máquina disponível');
+                 setShowRecoveryModal(false);
+                 setActiveSessions([]);
+                 return;
+               }
+               // Restaurar estado da sessão
+               logic.setSessionId(session.session_id);
+               logic.setSelectedProject(project);
+               logic.setSelectedMachine(machineToUse || null);
+               logic.setCurrentStationId(session.station_id);
+               
+               // NÃO calcular tempo acumulado - deixar zerado
+               logic.setAccumulatedTime(0);
+               
+               // Usar o timestamp ORIGINAL da sessão como startTime
+               logic.setStartTime(new Date(session.timestamp));
+               
+               // ✅ NOVO: Disparar evento customizado com totalProduced
+               // Isso permite que as estações recuperem o contador de produção
+               window.dispatchEvent(new CustomEvent('session-recovered', {
+                 detail: {
+                   sessionId: session.session_id,
+                   totalProduced: session.totalProduced || 0
+                 }
+               }));
+               
+               // Ir direto para operação
+               logic.setFlowStep('operation');
+               
+               console.log('✅ Sessão recuperada com sucesso!');
+               console.log('📊 Dados recuperados:', {
+                 sessionId: session.session_id,
+                 project: `${project.piNumber}-${project.item}`,
+                 machine: machineToUse?.name || 'Sem máquina',
+                 originalTimestamp: session.timestamp
+               });
+             } else {
+               console.error('❌ Erro: Projeto ou máquina não encontrados');
+               alert('Erro ao recuperar sessão: Projeto ou máquina não encontrados');
+             }
+             
+             setShowRecoveryModal(false);
+             setActiveSessions([]);
+           }}
+           onNewSession={async () => {
+             // Finalizar sessões antigas e continuar fluxo normal
+             for (const session of activeSessions) {
+               try {
+                 await api.production.finishSession({
+                   sessionId: session.session_id,
+                   stationId: session.station_id
+                 });
+                 console.log('✅ Sessão antiga finalizada:', session.session_id);
+               } catch (error) {
+                 console.error('❌ Erro ao finalizar sessão:', error);
+               }
+             }
+             setShowRecoveryModal(false);
+             setActiveSessions([]);
+           }}
+           onClose={() => {
+             setShowRecoveryModal(false);
+           }}
+         />
+       )}
     </div>
   );
 }

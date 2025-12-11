@@ -12,13 +12,59 @@ export function BobinagemStationV2() {
   
   const [coilCount, setCoilCount] = useState(0);
   const [coilInput, setCoilInput] = useState('');
+  
+  // ✅ Novas features de controle
+  const [nextSequence, setNextSequence] = useState(1);
+  const [lastLogTime, setLastLogTime] = useState(0);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [processedCodes, setProcessedCodes] = useState<Set<string>>(new Set());
 
-  // Reset count when project changes (already handled by logic reset but local state needs reset too)
+  // Reset count when project changes
   useEffect(() => {
     if (!logic.selectedProject) {
         setCoilCount(0);
+        setNextSequence(1);
+        setProcessedCodes(new Set());
+    } else {
+        // Inicializar sequência baseada no histórico do projeto
+        const initialCount = logic.selectedProject.producedCoils || 0;
+        
+        // Só resetar se NÃO houver sessão ativa (nova sessão)
+        // Se houver sessionId, é uma recuperação e o evento session-recovered definirá os valores
+        if (!logic.sessionId) {
+            setCoilCount(0); // Começa sempre do zero na nova sessão
+            setNextSequence(initialCount + 1);
+            setProcessedCodes(new Set());
+        }
     }
-  }, [logic.selectedProject]);
+  }, [logic.selectedProject, logic.sessionId]);
+
+  // Gerenciar cooldown
+  useEffect(() => {
+    if (cooldownSeconds > 0) {
+      const timer = setInterval(() => {
+        setCooldownSeconds(prev => prev - 1);
+      }, 1000);
+      return () => clearInterval(timer);
+    }
+  }, [cooldownSeconds]);
+
+  // ✅ NOVO: Escutar evento de recuperação de sessão
+  useEffect(() => {
+    const handleSessionRecovered = (event: CustomEvent) => {
+      const { totalProduced } = event.detail;
+      console.log('🔄 Recuperando contador de produção:', totalProduced);
+      setCoilCount(totalProduced);
+      // Ajustar próxima sequência para evitar colisão
+      setNextSequence(totalProduced + 1);
+    };
+
+    window.addEventListener('session-recovered', handleSessionRecovered as EventListener);
+    
+    return () => {
+      window.removeEventListener('session-recovered', handleSessionRecovered as EventListener);
+    };
+  }, []);
 
   // Focus
   useEffect(() => {
@@ -27,24 +73,97 @@ export function BobinagemStationV2() {
     }
   }, [logic.flowStep, logic.isPaused]);
 
-  const handleIncrementCoil = (e?: React.FormEvent) => {
+  const handleIncrementCoil = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (logic.isPaused) return;
     
-    if (coilInput.trim() || e) {
+    // ✅ Bloqueio de 10s entre apontamentos
+    if (cooldownSeconds > 0) {
+        console.warn('⚠️ Aguarde o tempo de bloqueio terminar');
+        return;
+    }
+
+    // ✅ PRIORIDADE 1: Usar código escaneado se disponível
+    // ✅ PRIORIDADE 2: Gerar automaticamente se não escanear
+    let itemCode: string;
+    
+    if (coilInput.trim()) {
+      // ✅ Código escaneado pelo operador
+      itemCode = coilInput.trim();
+      
+      // 🚫 BLOQUEIO IMEDIATO DE DUPLICIDADE (CACHE LOCAL)
+      if (processedCodes.has(itemCode)) {
+          const audio = new Audio('/error-beep.mp3'); 
+          audio.play().catch(() => {});
+          alert(`❌ BLOQUEIO: O item ${itemCode} já foi registrado nesta sessão!`);
+          setCoilInput('');
+          inputRef.current?.focus();
+          return;
+      }
+      
+      console.log('✅ Usando código escaneado:', itemCode);
+    } else {
+      // ✅ Gerar código automaticamente usando Sequência Segura (nunca repete)
+      itemCode = `${logic.selectedProject?.piNumber}-${logic.selectedProject?.item}/BOB-${String(nextSequence).padStart(4, '0')}`;
+      console.log('✅ Código gerado automaticamente:', itemCode);
+    }
+    
+    // ✅ Registrar produção no backend com tratamento de erro
+    try {
+      await logic.logProduction(itemCode, 1, 'OK');
+      
+      // ✅ Sucesso: Atualizar estados
       setCoilCount(prev => prev + 1);
+      setNextSequence(prev => prev + 1); // Incrementa sequência (DNA)
+      setProcessedCodes(prev => new Set(prev).add(itemCode)); // Adiciona ao cache local
+      
+      // Ativar cooldown
+      setCooldownSeconds(10);
+      setLastLogTime(Date.now());
+      
       setCoilInput('');
       inputRef.current?.focus();
       logic.resetTimer();
+    } catch (error: any) {
+      // ❌ Erro ao registrar - mostrar alerta ao operador
+      console.error('❌ Erro ao registrar produção:', error);
+      
+      const errorMessage = error?.message || 'Erro desconhecido ao registrar produção';
+      
+      // Feedback sonoro/visual melhor que alert
+      const audio = new Audio('/error-beep.mp3'); // Opcional, se tiver
+      audio.play().catch(() => {});
+      
+      // ✅ Tratamento inteligente de duplicidade
+      if (errorMessage.toLowerCase().includes('duplicado') || errorMessage.toLowerCase().includes('duplicate')) {
+          setNextSequence(prev => prev + 1);
+          alert(`⚠️ O código gerado já existe (provável descarte anterior). \n\nA sequência foi ajustada automaticamente para ${nextSequence + 1}. \n\nPor favor, tente registrar novamente.`);
+      } else {
+          alert(`❌ ERRO: ${errorMessage}`);
+      }
+      
+      // Limpar input para permitir nova tentativa
+      setCoilInput('');
+      inputRef.current?.focus();
     }
   };
 
-  const handleDecrementCoil = () => {
+  const handleDecrementCoil = async () => {
     if (logic.isPaused) return;
     if (coilCount > 0) {
       const reason = prompt('Justifique a redução:');
       if (reason) {
         setCoilCount(prev => prev - 1);
+        
+        // Registrar decremento no backend com justificativa
+        const itemCode = `${logic.selectedProject?.piNumber}-${logic.selectedProject?.item}/BOB-${String(coilCount).padStart(4, '0')}`;
+        
+        try {
+          await logic.logProduction(itemCode, -1, 'NOK', `Decremento: ${reason}`);
+          console.log('✅ Decremento registrado:', itemCode, reason);
+        } catch (error) {
+          console.error('❌ Erro ao registrar decremento:', error);
+        }
       }
     }
   };
@@ -139,17 +258,19 @@ export function BobinagemStationV2() {
                     onClick={(e) => {
                     handleIncrementCoil(e);
                     }} 
-                    disabled={logic.isPaused}
+                    disabled={logic.isPaused || cooldownSeconds > 0}
                     className={`flex-1 max-w-md h-24 md:h-32 rounded-3xl font-bold text-2xl md:text-4xl flex items-center justify-center gap-4 transition-all active:scale-98 group border-4 ${
-                    logic.isPaused 
+                    logic.isPaused || cooldownSeconds > 0
                         ? 'bg-[#222] text-[#444] border-[#333] cursor-not-allowed' 
                         : 'bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] shadow-[0_0_30px_rgba(0,255,136,0.3)] hover:shadow-[0_0_40px_rgba(0,255,136,0.5)] border-[#00ff88] hover:border-[#ccffdd]'
                     }`}
                 >
                     <Barcode className="w-10 h-10 md:w-12 md:h-12 opacity-80 group-hover:scale-110 transition-transform" />
                     <div className="flex flex-col items-start leading-none">
-                        <span>REGISTRAR</span>
-                        <span className="text-sm font-normal opacity-70 mt-1">Escanear NS</span>
+                        <span>{cooldownSeconds > 0 ? `AGUARDE ${cooldownSeconds}s` : 'REGISTRAR'}</span>
+                        <span className="text-sm font-normal opacity-70 mt-1">
+                            {cooldownSeconds > 0 ? 'Bloqueio de segurança' : 'Escanear NS'}
+                        </span>
                     </div>
                 </button>
             </div>

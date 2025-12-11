@@ -1,0 +1,45 @@
+{
+  "name": "capacitor-production-backend",
+  "version": "1.0.0",
+  "description": "Backend para Sistema de Controle de Linha de Produção de Capacitores",
+  "main": "dist/index.js",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "migrate": "node --loader tsx scripts/migrate.ts",
+    "seed": "node --loader tsx scripts/seed.ts",
+    "lint": "eslint src --ext .ts"
+  },
+  "keywords": [
+    "production",
+    "manufacturing",
+    "capacitor",
+    "lean",
+    "six-sigma"
+  ],
+  "author": "Bree",
+  "license": "MIT",
+  "dependencies": {
+    "@supabase/supabase-js": "^2.39.3",
+    "express": "^4.18.2",
+    "cors": "^2.8.5",
+    "dotenv": "^16.3.1",
+    "uuid": "^9.0.1",
+    "helmet": "^7.1.0",
+    "morgan": "^1.10.0"
+  },
+  "devDependencies": {
+    "@types/express": "^4.17.21",
+    "@types/cors": "^2.8.17",
+    "@types/node": "^20.11.18",
+    "@types/uuid": "^9.0.7",
+    "@types/morgan": "^1.9.9",
+    "typescript": "^5.5.4",
+    "tsx": "^4.7.0",
+    "@typescript-eslint/eslint-plugin": "^6.19.0",
+    "@typescript-eslint/parser": "^6.19.0",
+    "eslint": "^8.56.0"
+  }
+}
