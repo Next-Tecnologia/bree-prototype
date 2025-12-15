@@ -221,6 +221,41 @@ router.get('/active-sessions/:operatorId', async (req: Request, res: Response) =
 });
 
 /**
+ * POST /api/production/heartbeat
+ * Atualiza o heartbeat de uma sessão ativa
+ * 
+ * Body:
+ * - sessionId: string
+ */
+router.post('/heartbeat', async (req: Request, res: Response) => {
+  try {
+    const { sessionId } = req.body;
+    
+    if (!sessionId) {
+      return res.status(400).json({
+        success: false,
+        error: 'sessionId é obrigatório'
+      });
+    }
+    
+    await productionService.updateHeartbeat(sessionId);
+    
+    res.json({
+      success: true,
+      message: 'Heartbeat atualizado'
+    });
+    return;
+  } catch (error: any) {
+    console.error('Erro ao atualizar heartbeat:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Erro ao atualizar heartbeat'
+    });
+    return;
+  }
+});
+
+/**
  * GET /api/production/history
  * Busca histórico de produção com filtros
  * 

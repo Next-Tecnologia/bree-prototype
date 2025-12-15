@@ -21,6 +21,27 @@ import {
 } from '../types/index.js';
 
 /**
+ * Atualiza o heartbeat de uma sessão ativa
+ * Mantém a sessão marcada como 'active' enquanto recebe heartbeats
+ */
+export async function updateHeartbeat(sessionId: string) {
+  const { error } = await supabase
+    .from('production_sessions')
+    .update({
+      last_heartbeat: new Date().toISOString(),
+      session_status: 'active'
+    })
+    .eq('session_id', sessionId);
+
+  if (error) {
+    console.error('Erro ao atualizar heartbeat:', error);
+    throw new Error('Falha ao atualizar heartbeat');
+  }
+
+  return { success: true };
+}
+
+/**
  * Inicia uma nova sessão de trabalho
  */
 export async function startSession(data: StartSessionDTO): Promise<SessionResponse> {
@@ -48,6 +69,24 @@ export async function startSession(data: StartSessionDTO): Promise<SessionRespon
         console.warn(`⚠️ Projeto ${data.projectId} não encontrado no banco`);
       }
     }
+  }
+  
+  // ✅ NOVO: Criar registro na tabela production_sessions
+  const { error: sessionError } = await supabase
+    .from('production_sessions')
+    .insert({
+      session_id: sessionId,
+      operator_id: data.operatorId,
+      station_id: data.stationId,
+      machine_id: data.machineId,
+      project_id: projectUuid,
+      start_time: startTime,
+      last_heartbeat: startTime,
+      session_status: 'active'
+    });
+  
+  if (sessionError) {
+    throw new Error(`Erro ao criar sessão: ${sessionError.message}`);
   }
   
   // Criar log de START
@@ -130,6 +169,23 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
     }
   }
   
+  // ✅ LOGICA DE GERAÇÃO DE CÓDIGO (AUTO-INCREMENTO)
+  // Se NÃO foi fornecido itemCode e é estação de Bobinagem, gerar sequência
+  if (!data.itemCode && (data.stationId === 'bobinagem' || data.stationId.includes('bobinagem')) && data.projectId) {
+    try {
+      // Padrão: PI-ITEM/BOB-XXXX
+      const prefix = `${data.projectId}/BOB`;
+      const lastSeq = await getLastSequence(data.projectId, prefix);
+      const nextSeq = lastSeq + 1;
+      
+      data.itemCode = `${prefix}-${String(nextSeq).padStart(4, '0')}`;
+      console.log(`✅ Gerado novo código de bobina: ${data.itemCode}`);
+    } catch (err) {
+      console.error('Erro ao gerar sequência:', err);
+      // Não bloqueia, tenta seguir sem código (vai criar log sem work_item)
+    }
+  }
+
   // Se foi fornecido um código de item, criar/atualizar work_item
   if (data.itemCode) {
     const { data: existingItem } = await supabase
@@ -223,7 +279,11 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
     }
   }
   
-  return log as ProductionLog;
+  // ✅ Retornar log com itemCode para o frontend saber qual código foi gerado
+  return {
+    ...log,
+    itemCode: data.itemCode
+  } as unknown as ProductionLog;
 }
 
 /**
@@ -334,6 +394,8 @@ export async function resumeOperation(data: ResumeOperationDTO): Promise<void> {
  * Finaliza uma sessão de trabalho
  */
 export async function finishSession(data: FinishSessionDTO): Promise<void> {
+  const endTime = new Date().toISOString();
+  
   // Buscar máquina associada à sessão ANTES de criar o log de finalização
   const { data: sessionLogs } = await supabase
     .from('production_logs')
@@ -347,6 +409,21 @@ export async function finishSession(data: FinishSessionDTO): Promise<void> {
   console.log('🔍 Buscando máquina da sessão:', data.sessionId);
   console.log('📋 Machine ID encontrado:', sessionLogs?.machine_id);
   
+  // ✅ NOVO: Marcar sessão como completed na tabela production_sessions
+  const { error: sessionError } = await supabase
+    .from('production_sessions')
+    .update({
+      end_time: endTime,
+      session_status: 'completed'
+    })
+    .eq('session_id', data.sessionId);
+  
+  if (sessionError) {
+    console.error('❌ Erro ao finalizar sessão:', sessionError.message);
+  } else {
+    console.log('✅ Sessão marcada como completed');
+  }
+  
   // Criar log de finalização com quantity e operator_id explicitamente null
   await supabase
     .from('production_logs')
@@ -356,7 +433,7 @@ export async function finishSession(data: FinishSessionDTO): Promise<void> {
       operator_id: null,  // ✅ Explicitamente null para FINISH de sessão
       action: 'FINISH',
       quantity: null,  // ✅ Explicitamente null para diferenciar de FINISH de produção
-      timestamp: new Date().toISOString()
+      timestamp: endTime
     });
   
   console.log('✅ Log de FINISH de sessão criado com quantity=null');
@@ -393,83 +470,128 @@ export async function finishSession(data: FinishSessionDTO): Promise<void> {
 
 /**
  * Busca sessões ativas de um operador
+ * ✅ NOVO: Busca direto da tabela production_sessions
  */
 export async function getActiveSessions(operatorId: string) {
-  // Buscar todas as sessões START deste operador
-  const { data: startLogs, error: startError } = await supabase
-    .from('production_logs')
+  // Buscar sessões que não estão completed
+  const { data: sessions, error } = await supabase
+    .from('production_sessions')
     .select(`
       session_id,
+      operator_id,
       station_id,
       machine_id,
       project_id,
-      timestamp,
+      start_time,
+      last_heartbeat,
+      session_status,
       stations(name),
       machines(name),
       projects(pi_number, item, model)
     `)
     .eq('operator_id', operatorId)
-    .eq('action', 'START')
-    .order('timestamp', { ascending: false });
+    .neq('session_status', 'completed')
+    .order('start_time', { ascending: false });
   
-  if (startError) {
-    throw new Error(`Erro ao buscar sessões: ${startError.message}`);
+  if (error) {
+    throw new Error(`Erro ao buscar sessões: ${error.message}`);
   }
   
-  if (!startLogs || startLogs.length === 0) {
+  if (!sessions || sessions.length === 0) {
     return [];
   }
   
-  // Filtrar apenas sessões sem FINISH de sessão (não confundir com FINISH de produção)
-  const activeSessions = [];
-  
-  for (const session of startLogs) {
-    // Buscar log de FINISH da SESSÃO (sem quantity indica fim de sessão)
-    // FINISH de produção tem quantity > 0
-    // FINISH de sessão tem quantity = null
-    const { data: finishLog } = await supabase
-      .from('production_logs')
-      .select('id')
-      .eq('session_id', session.session_id)
-      .eq('action', 'FINISH')
-      .is('quantity', null)  // Apenas FINISH de sessão, não de produção
-      .single();
-    
-    // Se não encontrou log de FINISH de sessão, a sessão está ativa
-    if (!finishLog) {
-      // Buscar última produção (FINISH com quantity) nesta sessão
-      const { data: lastProduction } = await supabase
-        .from('production_logs')
-        .select('timestamp, quantity')
-        .eq('session_id', session.session_id)
-        .eq('action', 'FINISH')
-        .gte('quantity', 0)
-        .order('timestamp', { ascending: false })
-        .limit(1)
-        .single();
-      
+  // Para cada sessão, buscar quantidade total produzida
+  const sessionsWithProduction = await Promise.all(
+    sessions.map(async (session) => {
       // Buscar quantidade total produzida nesta sessão
+      // ✅ CORRIGIDO: Usar .gt('quantity', 0) para excluir decrementos
       const { data: productionLogs } = await supabase
         .from('production_logs')
         .select('quantity')
         .eq('session_id', session.session_id)
         .eq('action', 'FINISH')
-        .gte('quantity', 0);
+        .gt('quantity', 0);  // Apenas produções positivas (exclui 0 e negativos)
       
       const totalProduced = productionLogs?.reduce((sum, log) => sum + (log.quantity || 0), 0) || 0;
       
-      // Usar timestamp da última produção se existir, senão usar timestamp do START
-      const lastActivityTimestamp = lastProduction?.timestamp || session.timestamp;
-      
-      activeSessions.push({
+      return {
         ...session,
-        timestamp: lastActivityTimestamp, // Timestamp da última atividade
+        timestamp: session.start_time, // Usar start_time como timestamp
         totalProduced
-      });
-    }
-  }
+      };
+    })
+  );
   
-  return activeSessions;
+  return sessionsWithProduction;
+}
+
+/**
+ * Busca a última sequência de um padrão de item
+ * Ex: Se último item é "BOB-0059", retorna 59
+ */
+export async function getLastSequence(projectId: string, prefix: string): Promise<number> {
+  try {
+    // Extrair piNumber e item do formato "12345-01"
+    const [piNumber, item] = projectId.split('-');
+    
+    if (!piNumber || !item) {
+      console.warn(`⚠️ Formato inválido de projectId: ${projectId}`);
+      return 0;
+    }
+    
+    // Buscar UUID do projeto
+    const { data: project, error: projectError } = await supabase
+      .from('projects')
+      .select('id')
+      .eq('pi_number', piNumber)
+      .eq('item', item)
+      .single();
+    
+    if (projectError || !project) {
+      console.warn(`⚠️ Projeto ${projectId} não encontrado`);
+      return 0;
+    }
+    
+    // Buscar todos os work_items deste projeto com o padrão do prefix
+    // Ex: prefix="BOB" busca items como "BOB-0001", "BOB-0059", etc
+    const pattern = `${prefix}-%`;
+    
+    const { data: items, error: itemsError } = await supabase
+      .from('work_items')
+      .select('item_code')
+      .eq('project_id', project.id)
+      .like('item_code', pattern)
+      .order('created_at', { ascending: false });
+    
+    if (itemsError) {
+      console.error('Erro ao buscar work_items:', itemsError);
+      return 0;
+    }
+    
+    if (!items || items.length === 0) {
+      console.log(`ℹ️ Nenhum item encontrado com padrão ${pattern} para projeto ${projectId}`);
+      return 0;
+    }
+    
+    // Extrair números de sequência de cada item
+    // Ex: "BOB-0059" -> 59, "BOB-0100" -> 100
+    const numbers = items
+      .map(item => {
+        // Extrair último bloco de dígitos do item_code
+        const match = item.item_code.match(/(\d+)$/);
+        return match ? parseInt(match[1], 10) : 0;
+      })
+      .filter(n => !isNaN(n) && n > 0);
+    
+    const maxNumber = numbers.length > 0 ? Math.max(...numbers) : 0;
+    
+    console.log(`✅ Última sequência para ${projectId}/${prefix}: ${maxNumber}`);
+    return maxNumber;
+  } catch (error) {
+    console.error('Erro em getLastSequence:', error);
+    return 0;
+  }
 }
 
 /**

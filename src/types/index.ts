@@ -3,7 +3,7 @@ export type StationStatus = 'active' | 'idle' | 'waiting';
 export interface ProductionDocument {
   id: string;
   title: string;
-  type: 'PDF' | 'Image' | 'Link';
+  type: 'PDF' | 'Image' | 'Link' | 'Video';
   url: string;
   category: 'Ordem de Produção' | 'Desenho Técnico' | 'Instrução de Trabalho' | 'Procedimento' | 'Outro';
 }

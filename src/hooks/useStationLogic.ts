@@ -180,14 +180,14 @@ export function useStationLogic() {
   };
 
   // Método para registrar produção (usado pelas estações)
-  const logProduction = async (itemCode: string, quantity: number = 1, status: 'OK' | 'NOK' | 'REWORK' = 'OK', notes: string = '') => {
+  const logProduction = async (itemCode?: string, quantity: number = 1, status: 'OK' | 'NOK' | 'REWORK' = 'OK', notes: string = '') => {
     if (!sessionId || !currentStationId || !selectedOperator || !selectedProject) {
       console.warn('⚠️ Sessão não iniciada, não é possível registrar produção');
-      return;
+      throw new Error("Sessão não iniciada");
     }
 
     try {
-      await api.production.logProduction({
+      const response = await api.production.logProduction({
         sessionId,
         stationId: currentStationId,
         operatorId: selectedOperator.id,
@@ -199,6 +199,7 @@ export function useStationLogic() {
         notes,
       });
       console.log('✅ Produção registrada:', itemCode, quantity, status, notes);
+      return response;
     } catch (error) {
       console.error('❌ Erro ao registrar produção:', error);
       throw error; // ✅ Re-throw para que o frontend possa tratar o erro

@@ -6,7 +6,9 @@ import { STATIONS } from '../../data/stations';
 import { DocumentViewer } from '../DocumentViewer';
 import { PauseDialog } from '../PauseDialog';
 import { SessionRecoveryModal } from '../SessionRecoveryModal';
-import { Project, Operator, Machine } from '../../types';
+import { OperatorLockedModal } from '../OperatorLockedModal';
+import { useTabMonitor } from '../../hooks/useTabMonitor';
+import { Project, Operator, Machine, Station } from '../../types';
 import { api } from '../../services/api';
 
 interface StationLayoutProps {
@@ -51,42 +53,118 @@ export function StationLayout({
   const [operators, setOperators] = useState<Operator[]>([]);
   const [machines, setMachines] = useState<Machine[]>([]);
   const [backendProjects, setBackendProjects] = useState<Project[]>([]);
+  const [currentStation, setCurrentStation] = useState<Station | null>(null);
   const [isLoadingData, setIsLoadingData] = useState(false);
 
   // Session Recovery
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
   const [activeSessions, setActiveSessions] = useState<any[]>([]);
 
-  // Buscar dados do backend
-  useEffect(() => {
-    const fetchData = async () => {
-      setIsLoadingData(true);
-      try {
-        const [operatorsData, machinesData, projectsData] = await Promise.all([
-          api.operators.getActive(stationId),
-          api.machines.getAvailable(stationId),
-          api.projects.getActive(),
-        ]);
-        
-        setOperators(operatorsData);
-        setMachines(machinesData);
-        setBackendProjects(projectsData);
-      } catch (error) {
-        console.error('❌ Erro ao buscar dados:', error);
-      } finally {
-        setIsLoadingData(false);
-      }
-    };
+  // Tab Monitoring & Operator Lock
+  const [showOperatorLockedModal, setShowOperatorLockedModal] = useState(false);
+  const [lockedOperator, setLockedOperator] = useState<Operator | null>(null);
+  const { activeTabsCount, hasOtherTabs } = useTabMonitor(logic.selectedOperator?.id || null);
 
+  // Função para verificar abas abertas de forma assíncrona
+  const checkForOtherTabs = async (operatorId: string): Promise<boolean> => {
+    return new Promise((resolve) => {
+      const channelName = `operator-tabs-${operatorId}`;
+      const channel = new BroadcastChannel(channelName);
+      const myTabId = crypto.randomUUID();
+      const detectedTabs = new Set<string>();
+      
+      // Escutar respostas
+      channel.onmessage = (event) => {
+        const { type, tabId } = event.data;
+        if ((type === 'pong' || type === 'heartbeat') && tabId !== myTabId) {
+          detectedTabs.add(tabId);
+        }
+      };
+      
+      // Enviar ping
+      channel.postMessage({
+        type: 'ping',
+        tabId: myTabId,
+        timestamp: Date.now()
+      });
+      
+      // Aguardar 800ms por respostas
+      setTimeout(() => {
+        channel.close();
+        const hasOthers = detectedTabs.size >= 2;
+        console.log('🔍 [CHECK] Abas detectadas:', detectedTabs.size, '| Bloqueando?', hasOthers);
+        resolve(hasOthers);
+      }, 800);
+    });
+  };
+
+  // Função para buscar dados do backend
+  const fetchData = async () => {
+    setIsLoadingData(true);
+    try {
+      const [operatorsData, machinesData, projectsData, stationData] = await Promise.all([
+        api.operators.getActive(stationId),
+        api.machines.getAvailable(stationId), // ✅ Buscar máquinas da estação (backend faz o filtro)
+        api.projects.getActive(),
+        api.stations.getById(stationId)
+      ]);
+      
+      setOperators(operatorsData);
+      setMachines(machinesData);
+      setBackendProjects(projectsData);
+      setCurrentStation(stationData);
+      console.log('✅ Dados atualizados:', { operatorsData, machinesData, projectsData, stationData });
+    } catch (error) {
+      console.error('❌ Erro ao buscar dados:', error);
+    } finally {
+      setIsLoadingData(false);
+    }
+  };
+
+  // Buscar dados do backend na montagem inicial
+  useEffect(() => {
     fetchData();
   }, [stationId]);
+
+  // ✅ NOVO: Atualizar dados automaticamente ao voltar para tela de seleção
+  useEffect(() => {
+    if (logic.flowStep === 'select-operator') {
+      console.log('🔄 Voltou para seleção, atualizando dados...');
+      fetchData();
+    }
+  }, [logic.flowStep]);
+
+  // ✅ HEARTBEAT: Enviar heartbeat a cada 10s durante operação
+  useEffect(() => {
+    if (logic.sessionId && logic.flowStep === 'operation') {
+      console.log('💓 Iniciando heartbeat para sessão:', logic.sessionId);
+      
+      // Enviar heartbeat imediatamente
+      api.production.sendHeartbeat(logic.sessionId).catch(err => {
+        console.error('❌ Erro ao enviar heartbeat inicial:', err);
+      });
+      
+      // Configurar intervalo de 10 segundos
+      const heartbeatInterval = setInterval(() => {
+        api.production.sendHeartbeat(logic.sessionId!).catch(err => {
+          console.error('❌ Erro ao enviar heartbeat:', err);
+        });
+      }, 10000);
+      
+      return () => {
+        console.log('💔 Parando heartbeat');
+        clearInterval(heartbeatInterval);
+      };
+    }
+  }, [logic.sessionId, logic.flowStep]);
 
   // Filter Data
   const availableMachines = machines.filter((m: Machine) => m.status === 'available' || m.status === 'in-use');
   const projectsToDisplay = projects || backendProjects.filter((p: Project) => p.status === 'in-progress');
 
   // Documents
-  const stationDocs = STATIONS.find(s => s.id === stationId)?.documents || [];
+  // Priorizar documentos do banco de dados (currentStation), fallback para mock (STATIONS)
+  const stationDocs = currentStation?.documents || STATIONS.find(s => s.id === stationId)?.documents || [];
   const projectDocs = logic.selectedProject?.documents || [];
   const allDocs = [...(logic.selectedProject ? projectDocs : []), ...stationDocs];
 
@@ -253,19 +331,55 @@ export function StationLayout({
                           <button 
                             key={operator.id} 
                             onClick={async () => {
+                              console.log('🔵 [DEBUG] Operador clicado:', operator.name);
+                              
+                              // Aguardar um momento para o hook inicializar
+                              await new Promise(resolve => setTimeout(resolve, 100));
+                              
                               logic.handleOperatorSelect(operator);
+                              console.log('🔵 [DEBUG] Operador selecionado, ID:', operator.id);
                               
                               // Buscar sessões ativas
                               try {
                                 const sessions = await api.production.getActiveSessions(operator.id);
+                                console.log('🔵 [DEBUG] Sessões encontradas:', sessions.length);
+                                
                                 if (sessions.length > 0) {
                                   setActiveSessions(sessions);
-                                  setShowRecoveryModal(true);
+                                  setLockedOperator(operator);
+                                  
+                                  // ✅ VERIFICAÇÃO VIA HEARTBEAT: Checar se sessão está ativa em outro device
+                                  // Uma sessão é considerada "em uso" se last_heartbeat < 30 segundos atrás
+                                  const now = Date.now();
+                                  const hasActiveSession = sessions.some((session: any) => {
+                                    if (!session.last_heartbeat) return false;
+                                    
+                                    const heartbeatTime = new Date(session.last_heartbeat).getTime();
+                                    const timeSinceHeartbeat = now - heartbeatTime;
+                                    const isRecent = timeSinceHeartbeat < 30000; // 30 segundos
+                                    
+                                    console.log('💓 Heartbeat da sessão:', {
+                                      sessionId: session.session_id,
+                                      lastHeartbeat: session.last_heartbeat,
+                                      timeSince: Math.round(timeSinceHeartbeat / 1000) + 's',
+                                      isActive: isRecent
+                                    });
+                                    
+                                    return isRecent;
+                                  });
+                                  
+                                  if (hasActiveSession) {
+                                    console.log('🚫 [DEBUG] BLOQUEANDO - Sessão ativa em outro device');
+                                    setShowOperatorLockedModal(true);
+                                  } else {
+                                    console.log('✅ [DEBUG] PERMITINDO - Sessão idle, pode recuperar');
+                                    setShowRecoveryModal(true);
+                                  }
                                 }
                               } catch (error) {
                                 console.error('❌ Erro ao buscar sessões ativas:', error);
                               }
-                            }} 
+                            }}
                             className={`p-4 rounded-lg text-left transition-all h-24 flex flex-col justify-between ${
                               logic.selectedOperator?.id === operator.id 
                                 ? 'bg-[#00ff88] text-[#1a1a1a] border-2 border-[#00ff88] shadow-[0_0_20px_rgba(0,255,136,0.3)]' 
@@ -289,22 +403,38 @@ export function StationLayout({
                             Máquina
                         </label>
                         <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-                            {availableMachines.map(machine => (
-                            <button 
-                                key={machine.id} 
-                                onClick={() => logic.handleMachineSelect(machine)} 
-                                className={`p-4 rounded-lg text-left transition-all h-24 flex flex-col justify-between ${
-                                logic.selectedMachine?.id === machine.id 
-                                    ? 'bg-[#00ff88] text-[#1a1a1a] border-2 border-[#00ff88] shadow-[0_0_20px_rgba(0,255,136,0.3)]' 
-                                    : 'bg-[#1a1a1a] text-white border-2 border-[#3a3a3a] hover:border-[#4a4a4a] hover:bg-[#222]'
-                                }`}
-                            >
-                                <div className="font-bold text-lg leading-tight">{machine.name}</div>
-                                <div className={`text-xs ${logic.selectedMachine?.id === machine.id ? 'text-[#1a1a1a] opacity-70' : 'text-[#a0a0a0]'}`}>
-                                {machine.type}
-                                </div>
-                            </button>
-                            ))}
+                            {availableMachines.map(machine => {
+                              const isInUse = machine.status === 'in-use';
+                              const isSelected = logic.selectedMachine?.id === machine.id;
+                              
+                              return (
+                                <button 
+                                    key={machine.id} 
+                                    onClick={() => !isInUse && logic.handleMachineSelect(machine)} 
+                                    disabled={isInUse}
+                                    className={`p-4 rounded-lg text-left transition-all h-28 flex flex-col justify-between relative ${
+                                    isInUse
+                                        ? 'bg-[#1a1a1a] text-[#888] border-2 border-[#ffd700]/50 cursor-not-allowed opacity-60'
+                                        : isSelected
+                                        ? 'bg-[#00ff88] text-[#1a1a1a] border-2 border-[#00ff88] shadow-[0_0_20px_rgba(0,255,136,0.3)]' 
+                                        : 'bg-[#1a1a1a] text-white border-2 border-[#3a3a3a] hover:border-[#4a4a4a] hover:bg-[#222]'
+                                    }`}
+                                >
+                                    <div className="flex flex-col gap-1">
+                                      <div className={`font-bold text-lg leading-tight ${isInUse ? 'text-[#888]' : ''}`}>{machine.name}</div>
+                                      {isInUse && (
+                                        <span className="flex items-center gap-1 text-[10px] bg-[#ffd700]/10 text-[#ffd700] px-2 py-0.5 rounded border border-[#ffd700]/30 font-bold uppercase w-fit">
+                                          <Play className="w-3 h-3" />
+                                          EM OPERAÇÃO
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className={`text-xs ${isSelected ? 'text-[#1a1a1a] opacity-70' : 'text-[#a0a0a0]'}`}>
+                                      {machine.type}
+                                    </div>
+                                </button>
+                              );
+                            })}
                         </div>
                         </div>
                     )}
@@ -618,6 +748,19 @@ export function StationLayout({
            }}
            onClose={() => {
              setShowRecoveryModal(false);
+           }}
+         />
+       )}
+
+       {showOperatorLockedModal && lockedOperator && (
+         <OperatorLockedModal
+           operatorName={lockedOperator.name}
+           activeTabsCount={activeTabsCount}
+           onClose={() => {
+             setShowOperatorLockedModal(false);
+             setLockedOperator(null);
+             // Desmarcar operador selecionado
+             logic.handleOperatorSelect(null as any);
            }}
          />
        )}

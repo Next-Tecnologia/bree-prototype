@@ -33,6 +33,7 @@ import qualityRouter from './routes/quality.js';
 import metricsRouter from './routes/metrics.js';
 import alertsRouter from './routes/alerts.js';
 import batchRouter from './routes/batch.js';
+import documentsRouter from './routes/documents.js';
 
 // Carrega variáveis de ambiente
 dotenv.config();
@@ -49,7 +50,15 @@ const app = express();
 // ============================================
 
 // Segurança HTTP headers
-app.use(helmet());
+app.use(helmet({
+  contentSecurityPolicy: {
+    directives: {
+      ...helmet.contentSecurityPolicy.getDefaultDirectives(),
+      "frame-ancestors": ["'self'", CORS_ORIGIN],
+    },
+  },
+  crossOriginResourcePolicy: { policy: "cross-origin" },
+}));
 
 // CORS - Permite requisições do frontend
 app.use(cors({
@@ -89,6 +98,7 @@ app.use('/api/quality', qualityRouter);
 app.use('/api/batch', batchRouter);
 app.use('/api/metrics', metricsRouter);
 app.use('/api/alerts', alertsRouter);
+app.use('/api/documents', documentsRouter);
 
 // Rota 404 - Não encontrado
 app.use((req: Request, res: Response) => {

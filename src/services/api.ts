@@ -434,6 +434,15 @@ export const api = {
      */
     getActiveSessions: (operatorId: string) => 
       fetchAPI(`${API_URL}/api/production/active-sessions/${operatorId}`),
+
+    /**
+     * Envia heartbeat para manter sessão ativa
+     */
+    sendHeartbeat: (sessionId: string) => 
+      fetchAPI(`${API_URL}/api/production/heartbeat`, {
+        method: 'POST',
+        body: JSON.stringify({ sessionId }),
+      }),
   },
 
   /**

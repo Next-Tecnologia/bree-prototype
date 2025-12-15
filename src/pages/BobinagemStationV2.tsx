@@ -14,7 +14,6 @@ export function BobinagemStationV2() {
   const [coilInput, setCoilInput] = useState('');
   
   // ✅ Novas features de controle
-  const [nextSequence, setNextSequence] = useState(1);
   const [lastLogTime, setLastLogTime] = useState(0);
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [processedCodes, setProcessedCodes] = useState<Set<string>>(new Set());
@@ -23,17 +22,11 @@ export function BobinagemStationV2() {
   useEffect(() => {
     if (!logic.selectedProject) {
         setCoilCount(0);
-        setNextSequence(1);
         setProcessedCodes(new Set());
     } else {
-        // Inicializar sequência baseada no histórico do projeto
-        const initialCount = logic.selectedProject.producedCoils || 0;
-        
-        // Só resetar se NÃO houver sessão ativa (nova sessão)
-        // Se houver sessionId, é uma recuperação e o evento session-recovered definirá os valores
+        // Resetar coilCount apenas para nova sessão (não para recuperação)
         if (!logic.sessionId) {
-            setCoilCount(0); // Começa sempre do zero na nova sessão
-            setNextSequence(initialCount + 1);
+            setCoilCount(0);
             setProcessedCodes(new Set());
         }
     }
@@ -49,20 +42,18 @@ export function BobinagemStationV2() {
     }
   }, [cooldownSeconds]);
 
-  // ✅ NOVO: Escutar evento de recuperação de sessão
+  // ✅ Escutar evento de recuperação de sessão para restaurar contador
   useEffect(() => {
-    const handleSessionRecovered = (event: CustomEvent) => {
-      const { totalProduced } = event.detail;
-      console.log('🔄 Recuperando contador de produção:', totalProduced);
+    const handleSessionRecovered = (event: Event) => {
+      const customEvent = event as CustomEvent;
+      const { totalProduced } = customEvent.detail;
       setCoilCount(totalProduced);
-      // Ajustar próxima sequência para evitar colisão
-      setNextSequence(totalProduced + 1);
     };
 
-    window.addEventListener('session-recovered', handleSessionRecovered as EventListener);
+    window.addEventListener('session-recovered', handleSessionRecovered);
     
     return () => {
-      window.removeEventListener('session-recovered', handleSessionRecovered as EventListener);
+      window.removeEventListener('session-recovered', handleSessionRecovered);
     };
   }, []);
 
@@ -79,16 +70,11 @@ export function BobinagemStationV2() {
     
     // ✅ Bloqueio de 10s entre apontamentos
     if (cooldownSeconds > 0) {
-        console.warn('⚠️ Aguarde o tempo de bloqueio terminar');
         return;
     }
 
-    // ✅ PRIORIDADE 1: Usar código escaneado se disponível
-    // ✅ PRIORIDADE 2: Gerar automaticamente se não escanear
-    let itemCode: string;
-    
+    let itemCode: string | undefined = undefined;
     if (coilInput.trim()) {
-      // ✅ Código escaneado pelo operador
       itemCode = coilInput.trim();
       
       // 🚫 BLOQUEIO IMEDIATO DE DUPLICIDADE (CACHE LOCAL)
@@ -100,22 +86,21 @@ export function BobinagemStationV2() {
           inputRef.current?.focus();
           return;
       }
-      
-      console.log('✅ Usando código escaneado:', itemCode);
-    } else {
-      // ✅ Gerar código automaticamente usando Sequência Segura (nunca repete)
-      itemCode = `${logic.selectedProject?.piNumber}-${logic.selectedProject?.item}/BOB-${String(nextSequence).padStart(4, '0')}`;
-      console.log('✅ Código gerado automaticamente:', itemCode);
     }
     
     // ✅ Registrar produção no backend com tratamento de erro
     try {
-      await logic.logProduction(itemCode, 1, 'OK');
+      const result = await logic.logProduction(itemCode, 1, 'OK');
+      
+      // Se o backend gerou um novo código, vamos usá-lo
+      const finalItemCode = itemCode || (result as any)?.itemCode;
+      if (!finalItemCode) {
+        throw new Error("Ocorreu um erro ao registrar a bobina. O código não foi gerado.");
+      }
       
       // ✅ Sucesso: Atualizar estados
       setCoilCount(prev => prev + 1);
-      setNextSequence(prev => prev + 1); // Incrementa sequência (DNA)
-      setProcessedCodes(prev => new Set(prev).add(itemCode)); // Adiciona ao cache local
+      setProcessedCodes(prev => new Set(prev).add(finalItemCode)); // Adiciona ao cache local
       
       // Ativar cooldown
       setCooldownSeconds(10);
@@ -125,24 +110,12 @@ export function BobinagemStationV2() {
       inputRef.current?.focus();
       logic.resetTimer();
     } catch (error: any) {
-      // ❌ Erro ao registrar - mostrar alerta ao operador
-      console.error('❌ Erro ao registrar produção:', error);
-      
       const errorMessage = error?.message || 'Erro desconhecido ao registrar produção';
-      
-      // Feedback sonoro/visual melhor que alert
-      const audio = new Audio('/error-beep.mp3'); // Opcional, se tiver
+      const audio = new Audio('/error-beep.mp3');
       audio.play().catch(() => {});
       
-      // ✅ Tratamento inteligente de duplicidade
-      if (errorMessage.toLowerCase().includes('duplicado') || errorMessage.toLowerCase().includes('duplicate')) {
-          setNextSequence(prev => prev + 1);
-          alert(`⚠️ O código gerado já existe (provável descarte anterior). \n\nA sequência foi ajustada automaticamente para ${nextSequence + 1}. \n\nPor favor, tente registrar novamente.`);
-      } else {
-          alert(`❌ ERRO: ${errorMessage}`);
-      }
+      alert(`❌ ERRO: ${errorMessage}`);
       
-      // Limpar input para permitir nova tentativa
       setCoilInput('');
       inputRef.current?.focus();
     }

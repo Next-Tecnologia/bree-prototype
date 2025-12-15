@@ -318,13 +318,13 @@ export async function getMachineHistory(
  * Busca máquinas disponíveis
  * 
  * @param stationId - Filtrar por estação (opcional)
- * @returns Lista de máquinas disponíveis
+ * @returns Lista de máquinas disponíveis (inclui 'available' e 'in-use')
  */
 export async function getAvailableMachines(stationId?: string): Promise<Machine[]> {
   let query = supabase
     .from('machines')
     .select('*')
-    .eq('status', 'available')
+    .in('status', ['available', 'in-use']) // ✅ CORRIGIDO: Inclui máquinas disponíveis E em uso
     .order('name', { ascending: true });
   
   if (stationId) {
