@@ -19,6 +19,7 @@ import {
   ProductionLog,
   DowntimeEvent
 } from '../types/index.js';
+import * as materialFlowService from './materialFlowService.js';
 
 /**
  * Atualiza o heartbeat de uma sessão ativa
@@ -185,6 +186,23 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
       // Não bloqueia, tenta seguir sem código (vai criar log sem work_item)
     }
   }
+  
+  // ✅ CONSUMO FIFO: Se não tem itemCode e NÃO é Bobinagem, consumir item mais antigo
+  if (!data.itemCode && data.stationId !== 'bobinagem' && !data.stationId.includes('bobinagem') && projectUuid) {
+    try {
+      const oldestItem = await getOldestItemInQueue(data.stationId, projectUuid);
+      
+      if (oldestItem) {
+        data.itemCode = oldestItem.item_code;
+        workItemId = oldestItem.id;
+        console.log(`📦 Consumo FIFO automático: ${data.itemCode}`);
+      } else {
+        console.warn(`⚠️ Fila vazia em ${data.stationId}, registrando sem work_item`);
+      }
+    } catch (err) {
+      console.error('Erro ao consumir FIFO:', err);
+    }
+  }
 
   // Se foi fornecido um código de item, criar/atualizar work_item
   if (data.itemCode) {
@@ -276,6 +294,29 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
     
     if (rpcError) {
       console.warn('Aviso: Não foi possível incrementar contador do projeto:', rpcError.message);
+    }
+  }
+  
+  // ✅ MOVIMENTAÇÃO AUTOMÁTICA: Se finalizado com sucesso, mover para próxima estação
+  if (data.action === 'FINISH' && data.status === 'OK' && workItemId) {
+    try {
+      // Buscar dados do projeto para lógica condicional
+      const projectData = await materialFlowService.getWorkItemProject(workItemId);
+      
+      if (projectData) {
+        const nextStation = await materialFlowService.moveToNextStation(
+          workItemId,
+          data.stationId,
+          projectData
+        );
+        
+        if (nextStation) {
+          console.log(`✅ Item ${data.itemCode} movido automaticamente para: ${nextStation}`);
+        }
+      }
+    } catch (error) {
+      console.error('⚠️ Erro ao mover item para próxima estação:', error);
+      // Não bloqueia o fluxo, apenas loga o erro
     }
   }
   
@@ -527,6 +568,42 @@ export async function getActiveSessions(operatorId: string) {
 }
 
 /**
+ * Busca o item mais antigo na fila de uma estação (FIFO)
+ * Usado para consumo automático quando NS não é escaneado
+ * 
+ * @param stationId - ID da estação
+ * @param projectId - UUID do projeto
+ * @returns Work item mais antigo ou null
+ */
+async function getOldestItemInQueue(
+  stationId: string,
+  projectId: string
+): Promise<{ id: string; item_code: string } | null> {
+  try {
+    const { data, error } = await supabase
+      .from('work_items')
+      .select('id, item_code')
+      .eq('current_station_id', stationId)
+      .eq('project_id', projectId)
+      .eq('status', 'in-progress')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .single();
+    
+    if (error || !data) {
+      console.log(`ℹ️ Nenhum item encontrado na fila de ${stationId}`);
+      return null;
+    }
+    
+    console.log(`✅ Consumo FIFO: ${data.item_code}`);
+    return data;
+  } catch (error) {
+    console.error('❌ Erro ao buscar item mais antigo:', error);
+    return null;
+  }
+}
+
+/**
  * Busca a última sequência de um padrão de item
  * Ex: Se último item é "BOB-0059", retorna 59
  */
@@ -605,6 +682,30 @@ export async function getProductionHistory(filters: {
   endDate?: string;
   limit?: number;
 }) {
+  // ✅ CORRIGIDO: Converter projectId de "piNumber-item" para UUID
+  let projectUuid: string | null = null;
+  
+  if (filters.projectId) {
+    const [piNumber, item] = filters.projectId.split('-');
+    
+    if (piNumber && item) {
+      const { data: project, error: projectError } = await supabase
+        .from('projects')
+        .select('id')
+        .eq('pi_number', piNumber)
+        .eq('item', item)
+        .single();
+      
+      if (!projectError && project) {
+        projectUuid = project.id;
+      } else {
+        console.warn(`⚠️ Projeto ${filters.projectId} não encontrado no banco`);
+        // Se projeto não existe, retorna array vazio
+        return [];
+      }
+    }
+  }
+  
   let query = supabase
     .from('production_logs')
     .select(`
@@ -621,8 +722,8 @@ export async function getProductionHistory(filters: {
     query = query.eq('station_id', filters.stationId);
   }
   
-  if (filters.projectId) {
-    query = query.eq('project_id', filters.projectId);
+  if (projectUuid) {
+    query = query.eq('project_id', projectUuid);
   }
   
   if (filters.operatorId) {

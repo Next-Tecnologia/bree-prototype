@@ -96,19 +96,21 @@ export function SessionRecoveryModal({
                   </div>
                   <div>
                     <div className="text-[#a0a0a0] text-xs uppercase tracking-wider">Estação</div>
-                    <div className="text-white font-bold">{session.stations.name}</div>
+                    <div className="text-white font-bold">{session.stations?.name || 'Desconhecida'}</div>
                   </div>
                 </div>
 
-                <div className="flex items-start gap-3">
-                  <div className="w-10 h-10 bg-[#00aaff]/10 rounded-lg flex items-center justify-center shrink-0">
-                    <Wrench className="w-5 h-5 text-[#00aaff]" />
+                {session.machines && (
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 bg-[#00aaff]/10 rounded-lg flex items-center justify-center shrink-0">
+                      <Wrench className="w-5 h-5 text-[#00aaff]" />
+                    </div>
+                    <div>
+                      <div className="text-[#a0a0a0] text-xs uppercase tracking-wider">Máquina</div>
+                      <div className="text-white font-bold">{session.machines?.name || 'Sem máquina'}</div>
+                    </div>
                   </div>
-                  <div>
-                    <div className="text-[#a0a0a0] text-xs uppercase tracking-wider">Máquina</div>
-                    <div className="text-white font-bold">{session.machines.name}</div>
-                  </div>
-                </div>
+                )}
 
                 <div className="flex items-start gap-3">
                   <div className="w-10 h-10 bg-[#ff6b6b]/10 rounded-lg flex items-center justify-center shrink-0">
@@ -117,9 +119,9 @@ export function SessionRecoveryModal({
                   <div>
                     <div className="text-[#a0a0a0] text-xs uppercase tracking-wider">Projeto</div>
                     <div className="text-white font-bold">
-                      {session.projects.pi_number}-{session.projects.item}
+                      {session.projects?.pi_number || '?'}-{session.projects?.item || '?'}
                     </div>
-                    <div className="text-[#a0a0a0] text-xs">{session.projects.model}</div>
+                    <div className="text-[#a0a0a0] text-xs">{session.projects?.model || 'Sem modelo'}</div>
                   </div>
                 </div>
 

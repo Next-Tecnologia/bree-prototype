@@ -120,7 +120,14 @@ export async function getStationQueue(id: string): Promise<WorkItem[]> {
     .from('work_items')
     .select(`
       *,
-      projects(pi_number, item, model)
+      project:project_id (
+        pi_number,
+        item,
+        model,
+        customer_name,
+        has_fuse_link,
+        coils_per_capacitor
+      )
     `)
     .eq('current_station_id', id)
     .eq('status', 'in-progress')

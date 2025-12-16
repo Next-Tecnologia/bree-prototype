@@ -29,13 +29,14 @@ CREATE TABLE IF NOT EXISTS projects (
   capacitance VARCHAR(50),
   coils_per_capacitor INTEGER,
   has_fuse_link BOOLEAN DEFAULT false,
-  start_date TIMESTAMP NOT NULL,
-  target_date TIMESTAMP,
-  delivery_date TIMESTAMP,
+  start_date TIMESTAMPTZ NOT NULL,
+  target_date TIMESTAMPTZ,
+  delivery_date TIMESTAMPTZ,
   status VARCHAR(20) DEFAULT 'planned',
   winding_specs JSONB,
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW(),
+  documents JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT unique_pi_item UNIQUE(pi_number, item),
   CONSTRAINT valid_status CHECK (status IN ('planned', 'in-progress', 'completed', 'paused'))
 );
@@ -49,6 +50,7 @@ COMMENT ON TABLE projects IS 'Projetos de produção (PIs)';
 COMMENT ON COLUMN projects.pi_number IS 'Número da PI (Pedido Interno)';
 COMMENT ON COLUMN projects.item IS 'Item do pedido';
 COMMENT ON COLUMN projects.winding_specs IS 'Especificações técnicas de bobinagem (JSON)';
+COMMENT ON COLUMN projects.documents IS 'Lista de documentos específicos do projeto (JSONB)';
 
 -- ============================================
 -- TABELA: stations
@@ -64,8 +66,9 @@ CREATE TABLE IF NOT EXISTS stations (
   efficiency_percentage DECIMAL(5,2),
   is_bottleneck BOOLEAN DEFAULT false,
   queue_count INTEGER DEFAULT 0,
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW(),
+  documents JSONB DEFAULT '[]'::jsonb,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT valid_station_status CHECK (status IN ('active', 'idle', 'waiting', 'maintenance'))
 );
 
@@ -75,6 +78,7 @@ CREATE INDEX idx_stations_bottleneck ON stations(is_bottleneck) WHERE is_bottlen
 
 COMMENT ON TABLE stations IS 'Estações de trabalho da linha de produção';
 COMMENT ON COLUMN stations.is_bottleneck IS 'Indica se a estação é um gargalo identificado';
+COMMENT ON COLUMN stations.documents IS 'Lista de documentos de qualidade e instruções (JSONB)';
 
 -- ============================================
 -- TABELA: operators
@@ -85,7 +89,7 @@ CREATE TABLE IF NOT EXISTS operators (
   name VARCHAR(255) NOT NULL,
   badge VARCHAR(50) UNIQUE NOT NULL,
   active BOOLEAN DEFAULT true,
-  created_at TIMESTAMP DEFAULT NOW()
+  created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
 -- Índices
@@ -105,8 +109,8 @@ CREATE TABLE IF NOT EXISTS machines (
   type VARCHAR(100),
   status VARCHAR(20) DEFAULT 'available',
   station_id VARCHAR(50) REFERENCES stations(id),
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT valid_machine_status CHECK (status IN ('available', 'in-use', 'maintenance'))
 );
 
@@ -127,8 +131,8 @@ CREATE TABLE IF NOT EXISTS work_items (
   sequence INTEGER,
   current_station_id VARCHAR(50) REFERENCES stations(id),
   status VARCHAR(20) DEFAULT 'in-progress',
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT valid_work_item_status CHECK (status IN ('in-progress', 'completed', 'failed', 'burned'))
 );
 
@@ -147,7 +151,7 @@ COMMENT ON COLUMN work_items.item_code IS 'Código único do item (NS escaneado)
 -- ============================================
 CREATE TABLE IF NOT EXISTS production_logs (
   id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-  timestamp TIMESTAMP DEFAULT NOW(),
+  timestamp TIMESTAMPTZ DEFAULT NOW(),
   station_id VARCHAR(50) REFERENCES stations(id),
   operator_id UUID REFERENCES operators(id),
   machine_id UUID REFERENCES machines(id),
@@ -158,7 +162,7 @@ CREATE TABLE IF NOT EXISTS production_logs (
   status VARCHAR(20),
   notes TEXT,
   session_id UUID,
-  created_at TIMESTAMP DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT valid_action CHECK (action IN ('START', 'FINISH', 'PAUSE', 'RESUME')),
   CONSTRAINT valid_production_status CHECK (status IS NULL OR status IN ('OK', 'NOK', 'REWORK'))
 );
@@ -183,14 +187,14 @@ CREATE TABLE IF NOT EXISTS downtime_events (
   station_id VARCHAR(50) REFERENCES stations(id),
   machine_id UUID REFERENCES machines(id),
   operator_id UUID REFERENCES operators(id),
-  start_time TIMESTAMP NOT NULL,
-  end_time TIMESTAMP,
+  start_time TIMESTAMPTZ NOT NULL,
+  end_time TIMESTAMPTZ,
   duration_seconds INTEGER,
   reason_code VARCHAR(50),
   category VARCHAR(50),
   comment TEXT,
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT valid_downtime_category CHECK (category IS NULL OR category IN ('Setup', 'Maintenance', 'Material', 'Quality', 'Other'))
 );
 
@@ -212,7 +216,7 @@ CREATE TABLE IF NOT EXISTS quality_records (
   work_item_id UUID REFERENCES work_items(id),
   station_id VARCHAR(50) REFERENCES stations(id),
   operator_id UUID REFERENCES operators(id),
-  timestamp TIMESTAMP DEFAULT NOW(),
+  timestamp TIMESTAMPTZ DEFAULT NOW(),
   result VARCHAR(20) NOT NULL,
   failure_type VARCHAR(100),
   severity VARCHAR(20),
@@ -221,7 +225,7 @@ CREATE TABLE IF NOT EXISTS quality_records (
   cost_impact DECIMAL(10,2),
   notes TEXT,
   test_data JSONB,
-  created_at TIMESTAMP DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT valid_quality_result CHECK (result IN ('approved', 'rejected')),
   CONSTRAINT valid_severity CHECK (severity IS NULL OR severity IN ('low', 'medium', 'critical')),
   CONSTRAINT valid_action CHECK (action_taken IS NULL OR action_taken IN ('scrap', 'rework', 'concession'))
@@ -245,14 +249,14 @@ CREATE TABLE IF NOT EXISTS batch_operations (
   station_id VARCHAR(50) REFERENCES stations(id),
   operator_id UUID REFERENCES operators(id),
   machine_id UUID REFERENCES machines(id),
-  start_time TIMESTAMP NOT NULL,
-  end_time TIMESTAMP,
+  start_time TIMESTAMPTZ NOT NULL,
+  end_time TIMESTAMPTZ,
   duration_seconds INTEGER,
   countdown_duration_seconds INTEGER,
   status VARCHAR(20) DEFAULT 'in-progress',
   work_item_ids UUID[],
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT valid_batch_status CHECK (status IN ('in-progress', 'completed'))
 );
 
@@ -275,8 +279,8 @@ CREATE TABLE IF NOT EXISTS process_targets (
   cycle_time_target_seconds INTEGER,
   setup_time_target_seconds INTEGER,
   units_per_hour DECIMAL(10,2),
-  created_at TIMESTAMP DEFAULT NOW(),
-  updated_at TIMESTAMP DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
   CONSTRAINT unique_station_model UNIQUE(station_id, product_model)
 );
 
@@ -295,10 +299,10 @@ CREATE TABLE IF NOT EXISTS alerts (
   station_id VARCHAR(50) REFERENCES stations(id),
   message TEXT NOT NULL,
   severity VARCHAR(20) DEFAULT 'medium',
-  created_at TIMESTAMP DEFAULT NOW(),
+  created_at TIMESTAMPTZ DEFAULT NOW(),
   acknowledged BOOLEAN DEFAULT false,
   acknowledged_by UUID REFERENCES operators(id),
-  acknowledged_at TIMESTAMP,
+  acknowledged_at TIMESTAMPTZ,
   CONSTRAINT valid_alert_type CHECK (type IN ('bottleneck', 'delay', 'quality', 'maintenance', 'estufa-complete')),
   CONSTRAINT valid_alert_severity CHECK (severity IN ('low', 'medium', 'high'))
 );
@@ -309,6 +313,54 @@ CREATE INDEX idx_alerts_acknowledged ON alerts(acknowledged);
 CREATE INDEX idx_alerts_station ON alerts(station_id);
 
 COMMENT ON TABLE alerts IS 'Alertas e notificações do sistema';
+
+-- ============================================
+-- TABELA: production_sessions
+-- Gerencia sessões de trabalho dos operadores
+-- ============================================
+CREATE TABLE IF NOT EXISTS production_sessions (
+  session_id UUID PRIMARY KEY,
+  operator_id UUID NOT NULL REFERENCES operators(id),
+  station_id VARCHAR(50) NOT NULL REFERENCES stations(id),
+  machine_id UUID REFERENCES machines(id),
+  project_id UUID REFERENCES projects(id),
+  start_time TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  end_time TIMESTAMPTZ,
+  last_heartbeat TIMESTAMPTZ DEFAULT NOW(),
+  session_status VARCHAR(20) DEFAULT 'active',
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  updated_at TIMESTAMPTZ DEFAULT NOW(),
+  CONSTRAINT valid_session_status CHECK (session_status IN ('active', 'idle', 'completed'))
+);
+
+-- Índices para queries eficientes
+CREATE INDEX IF NOT EXISTS idx_sessions_operator ON production_sessions(operator_id);
+CREATE INDEX IF NOT EXISTS idx_sessions_status ON production_sessions(session_status);
+CREATE INDEX IF NOT EXISTS idx_sessions_heartbeat ON production_sessions(last_heartbeat DESC);
+CREATE INDEX IF NOT EXISTS idx_sessions_active ON production_sessions(operator_id, session_status) 
+  WHERE session_status IN ('active', 'idle');
+
+-- Comentários
+COMMENT ON TABLE production_sessions IS 'Sessões de trabalho dos operadores com suporte a heartbeat';
+COMMENT ON COLUMN production_sessions.last_heartbeat IS 'Timestamp do último heartbeat recebido (atualizado a cada 10s)';
+COMMENT ON COLUMN production_sessions.session_status IS 'Status da sessão: active (recebendo heartbeat), idle (sem heartbeat > 30s), completed (finalizada)';
+
+-- ============================================
+-- TABELA: operator_stations
+-- Relacionamento entre operadores e estações (N:N)
+-- ============================================
+CREATE TABLE IF NOT EXISTS operator_stations (
+  operator_id UUID REFERENCES operators(id) ON DELETE CASCADE,
+  station_id VARCHAR(50) REFERENCES stations(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  PRIMARY KEY (operator_id, station_id)
+);
+
+-- Índices para performance
+CREATE INDEX idx_operator_stations_operator ON operator_stations(operator_id);
+CREATE INDEX idx_operator_stations_station ON operator_stations(station_id);
+
+COMMENT ON TABLE operator_stations IS 'Relacionamento entre operadores e estações (N:N)';
 
 -- ============================================
 -- FUNÇÕES AUXILIARES
@@ -361,6 +413,9 @@ CREATE TRIGGER update_batch_operations_updated_at BEFORE UPDATE ON batch_operati
 
 CREATE TRIGGER update_process_targets_updated_at BEFORE UPDATE ON process_targets
   FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
+  
+CREATE TRIGGER update_production_sessions_updated_at BEFORE UPDATE ON production_sessions
+  FOR EACH ROW EXECUTE FUNCTION update_updated_at_column();
 
 -- ============================================
 -- DADOS INICIAIS (SEED)
@@ -384,6 +439,114 @@ INSERT INTO stations (id, name, status) VALUES
   ('embalagem', 'Embalagem', 'idle')
 ON CONFLICT (id) DO NOTHING;
 
+-- Inserir operadores
+INSERT INTO operators (name, badge, active) VALUES
+  ('João Silva', 'OP001', true),
+  ('Maria Santos', 'OP002', true),
+  ('Pedro Oliveira', 'OP003', true),
+  ('Ana Costa', 'OP004', true),
+  ('Carlos Souza', 'OP005', true),
+  ('Juliana Lima', 'OP006', true),
+  ('Roberto Alves', 'OP007', true),
+  ('Fernanda Rocha', 'OP008', true),
+  ('Lucas Martins', 'OP009', true),
+  ('Patricia Ferreira', 'OP010', true)
+ON CONFLICT (badge) DO NOTHING;
+
+-- Inserir máquinas
+INSERT INTO machines (name, type, status, station_id) VALUES
+  ('Bobinadeira 01', 'Bobinadeira Automática', 'available', 'bobinagem'),
+  ('Bobinadeira 02', 'Bobinadeira Automática', 'available', 'bobinagem'),
+  ('Bobinadeira 03', 'Bobinadeira Semi-automática', 'available', 'bobinagem'),
+  ('Soldadora Elo 01', 'Máquina de Solda', 'available', 'solda-elo'),
+  ('Soldadora Elo 02', 'Máquina de Solda', 'available', 'solda-elo'),
+  ('Bancada Montagem 01', 'Bancada Manual', 'available', 'montagem-nucleo'),
+  ('Bancada Montagem 02', 'Bancada Manual', 'available', 'montagem-nucleo'),
+  ('Bancada Montagem 03', 'Bancada Manual', 'available', 'montagem-nucleo'),
+  ('Soldadora Alumínio 01', 'Máquina de Solda TIG', 'available', 'solda-aluminio'),
+  ('Soldadora Alumínio 02', 'Máquina de Solda TIG', 'available', 'solda-aluminio'),
+  ('Soldadora Componentes 01', 'Estação de Solda', 'available', 'solda-componentes'),
+  ('Soldadora Componentes 02', 'Estação de Solda', 'available', 'solda-componentes'),
+  ('Bancada Caixa 01', 'Bancada Manual', 'available', 'montagem-caixa'),
+  ('Bancada Caixa 02', 'Bancada Manual', 'available', 'montagem-caixa'),
+  ('Testador 01', 'Equipamento de Teste', 'available', 'teste-seco'),
+  ('Testador 02', 'Equipamento de Teste', 'available', 'teste-seco'),
+  ('Soldadora Tampa 01', 'Máquina de Solda', 'available', 'solda-tampa'),
+  ('Soldadora Tampa 02', 'Máquina de Solda', 'available', 'solda-tampa'),
+  ('Autoclave 01', 'Autoclave Industrial', 'available', 'autoclave'),
+  ('Autoclave 02', 'Autoclave Industrial', 'available', 'autoclave'),
+  ('Impregnadora 01', 'Máquina de Impregnação', 'available', 'maquina-impregnacao'),
+  ('Estufa 01', 'Estufa Industrial', 'available', 'estufa'),
+  ('Estufa 02', 'Estufa Industrial', 'available', 'estufa'),
+  ('Bancada Teste 01', 'Equipamento de Teste', 'available', 'laboratorio'),
+  ('Bancada Teste 02', 'Equipamento de Teste', 'available', 'laboratorio'),
+  ('Cabine Pintura 01', 'Cabine de Pintura', 'available', 'pintura'),
+  ('Bancada Embalagem 01', 'Bancada Manual', 'available', 'embalagem'),
+  ('Bancada Embalagem 02', 'Bancada Manual', 'available', 'embalagem')
+ON CONFLICT DO NOTHING;
+
+-- Vincular operadores às estações
+DO $$
+DECLARE
+  op1_id UUID;
+  op2_id UUID;
+  op3_id UUID;
+  op4_id UUID;
+  op5_id UUID;
+  op6_id UUID;
+  op7_id UUID;
+  op8_id UUID;
+  op9_id UUID;
+  op10_id UUID;
+BEGIN
+  -- Buscar IDs dos operadores por badge
+  SELECT id INTO op1_id FROM operators WHERE badge = 'OP001';
+  SELECT id INTO op2_id FROM operators WHERE badge = 'OP002';
+  SELECT id INTO op3_id FROM operators WHERE badge = 'OP003';
+  SELECT id INTO op4_id FROM operators WHERE badge = 'OP004';
+  SELECT id INTO op5_id FROM operators WHERE badge = 'OP005';
+  SELECT id INTO op6_id FROM operators WHERE badge = 'OP006';
+  SELECT id INTO op7_id FROM operators WHERE badge = 'OP007';
+  SELECT id INTO op8_id FROM operators WHERE badge = 'OP008';
+  SELECT id INTO op9_id FROM operators WHERE badge = 'OP009';
+  SELECT id INTO op10_id FROM operators WHERE badge = 'OP010';
+
+  -- Vincular operadores às estações
+  INSERT INTO operator_stations (operator_id, station_id) VALUES
+    (op1_id, 'bobinagem'), (op2_id, 'bobinagem'), (op3_id, 'bobinagem'),
+    (op4_id, 'solda-elo'), (op5_id, 'solda-elo'),
+    (op6_id, 'montagem-nucleo'), (op7_id, 'montagem-nucleo'), (op8_id, 'montagem-nucleo'),
+    (op9_id, 'solda-aluminio'), (op10_id, 'solda-aluminio'),
+    (op1_id, 'solda-componentes'), (op4_id, 'solda-componentes'),
+    (op2_id, 'montagem-caixa'), (op5_id, 'montagem-caixa'),
+    (op3_id, 'teste-seco'), (op6_id, 'teste-seco'),
+    (op7_id, 'solda-tampa'), (op8_id, 'solda-tampa'),
+    (op9_id, 'autoclave'), (op10_id, 'autoclave'),
+    (op1_id, 'maquina-impregnacao'), (op2_id, 'maquina-impregnacao'),
+    (op3_id, 'estufa'), (op4_id, 'estufa'),
+    (op5_id, 'laboratorio'), (op6_id, 'laboratorio'),
+    (op7_id, 'pintura'), (op8_id, 'pintura'),
+    (op9_id, 'embalagem'), (op10_id, 'embalagem')
+  ON CONFLICT DO NOTHING;
+END $$;
+
+-- Inserir projeto de teste
+INSERT INTO projects (
+  pi_number, item, customer_name, model, total_coils, produced_coils, coils_with_fuse_link,
+  voltage, capacitance, coils_per_capacitor, has_fuse_link, start_date, target_date, status, winding_specs
+) VALUES (
+  '99999', '01', 'Cliente Teste - Bree Capacitores', 'C-440V-100kVAr-TESTE', 100, 0, 0,
+  '440V', '100 kVAr', 6, true, NOW(), NOW() + INTERVAL '30 days', 'in-progress',
+  '{
+    "aluminumLength": "45.5m", "axisDiameter": "25mm",
+    "capacitorFeatures": { "type": "MH", "power": "100KVAR", "voltage": "7960V", "frequency": "60 hz", "bushingType1": "G457", "bushingQty1": 2, "bushingType2": "", "bushingQty2": 0, "handleHeight": "130mm", "nbi": "34 /110 KV", "capacitorCode": "4876250" },
+    "sectionFeatures": { "voltsPerSection": "440V", "dryCapacitance": "8.33 uF", "spaceFactor": "0.92", "turns": "125", "frequency": "60Hz" },
+    "coreFeatures": { "assemblyDrawing": "DES-00123", "seriesGroups": "3", "parallelGroups": "2", "dryCapacitance": "8.33 uF", "sideWedge": "Calço A", "sidePlate": "Placa B" }
+  }'::jsonb
+) ON CONFLICT (pi_number, item) DO UPDATE SET
+  status = 'in-progress',
+  updated_at = NOW();
+
 -- ============================================
 -- FIM DO SCHEMA
 -- ============================================
@@ -392,8 +555,4 @@ ON CONFLICT (id) DO NOTHING;
 DO $$
 BEGIN
   RAISE NOTICE '✅ Schema criado com sucesso!';
-  RAISE NOTICE '📊 Tabelas criadas: 11';
-  RAISE NOTICE '🔧 Funções criadas: 2';
-  RAISE NOTICE '⚡ Triggers criados: 8';
-  RAISE NOTICE '🏭 Estações inseridas: 14';
 END $$;

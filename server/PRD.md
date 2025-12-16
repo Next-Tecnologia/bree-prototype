@@ -571,10 +571,32 @@ Implementar um backend completo que suporte todas as operações do frontend de 
 **Objetivo:** Conectar frontend React com backend Express e implementar rastreabilidade completa
 
 **Data de Início:** 12/01/2025
+**Última Atualização:** 15/12/2025
 
 #### Situação Atual:
 ✅ **Backend 100% funcional** - 71 rotas implementadas, zero erros
-❌ **Frontend 100% MOCK** - Nenhuma integração com backend
+✅ **Camada de API criada** - Arquivo `src/services/api.ts` com todas as 71 rotas mapeadas
+🔄 **Integração em Andamento** - Estações sendo conectadas ao backend progressivamente
+
+#### Status das Estações:
+
+**✅ POSTO DE BOBINAGEM - COMPLETO**
+- Integração com backend 100% funcional
+- Registra produção via `api.production.logProduction()`
+- Cria work_items automaticamente com códigos NS
+- Contador de produção persistente (busca do backend)
+- Fila de espera conectada ao backend
+- Pausa/Retomada funcionando
+- **Status:** Pronto para produção
+
+**🔄 POSTO DE SOLDA DO ELO - EM ANDAMENTO**
+- Integração básica implementada
+- Registra produção no backend ✅
+- Contador de produção CORRIGIDO ✅ (busca dados reais do banco)
+- Fila de espera conectada ao backend ✅
+- Consumo FIFO automático de bobinas ✅
+- **Pendente:** Testes completos de fluxo end-to-end
+- **Status:** Funcional, em fase de validação
 
 **Análise Detalhada:**
 - Dashboard usa `MOCK_ALERTS`, `MOCK_PROJECTS`, `STATIONS` (arrays estáticos)
@@ -607,10 +629,11 @@ ESTUFA → LABORATÓRIO → PINTURA → EMBALAGEM
 
 ---
 
-#### FASE 1: Criar Camada de API (2-3 horas) ✅ COMPLETO
+#### FASE 1: Criar Camada de API ✅ COMPLETO
 
 **Objetivo:** Criar serviço centralizado de comunicação com backend
 
+**Data de Início:** 12/01/2025
 **Data de Conclusão:** 12/01/2025
 
 **Tarefas:**
@@ -749,10 +772,11 @@ export const api = {
 
 ---
 
-#### FASE 2: Integrar Dashboard (1-2 horas) ✅ COMPLETO
+#### FASE 2: Integrar Dashboard ✅ COMPLETO
 
 **Objetivo:** Substituir dados mock por dados reais do backend
 
+**Data de Início:** 12/01/2025
 **Data de Conclusão:** 12/01/2025
 
 **Tarefas:**
@@ -814,37 +838,56 @@ const [lastUpdate, setLastUpdate] = useState<Date>(new Date());
 
 ---
 
-#### FASE 3: Integrar Estações de Trabalho (4-6 horas) ⏳ PENDENTE
+#### FASE 3: Integrar Estações de Trabalho 🔄 EM ANDAMENTO (50% Completo)
 
 **Objetivo:** Conectar cada tipo de estação com o backend
 
-##### 3.1. Bobinagem (Estação Unitária)
-**Tarefas:**
-- [ ] Integrar `handleOperatorSelect` com `api.operators.getAll()`
-- [ ] Integrar `handleMachineSelect` com `api.machines.getAll()`
-- [ ] Integrar `handleProjectSelect` com `api.projects.getAll()`
-- [ ] Chamar `api.production.startSession()` ao iniciar operação
-- [ ] Chamar `api.production.logProduction()` a cada bobina registrada
-- [ ] Implementar criação automática de `work_items` no backend
-- [ ] Atualizar contador do projeto em tempo real
-- [ ] Implementar pause/resume com `api.production.pause/resume()`
-- [ ] Chamar `api.production.finishSession()` ao finalizar
+**Data de Início:** 15/12/2025
+**Progresso:** 2/5 estações concluídas
 
-**Fluxo Esperado:**
-1. Operador seleciona operador → busca do banco
-2. Operador seleciona máquina → busca do banco
-3. Operador seleciona projeto → busca do banco
-4. Sistema chama `startSession()` → cria log no banco
-5. Operador escaneia NS → chama `logProduction()` → cria `work_item`
-6. Sistema incrementa contador do projeto automaticamente
-7. Operador finaliza → chama `finishSession()` → libera máquina
-
-##### 3.2. Solda do Elo (Estação Unitária)
+##### 3.1. Bobinagem (Estação Unitária) ✅ COMPLETO
 **Tarefas:**
-- [ ] Implementar mesma lógica da Bobinagem
-- [ ] Validar que bobina existe no banco antes de processar
-- [ ] Atualizar `current_station_id` do `work_item`
-- [ ] Registrar log de produção
+- [x] Integrar `handleOperatorSelect` com `api.operators.getAll()`
+- [x] Integrar `handleMachineSelect` com `api.machines.getAll()`
+- [x] Integrar `handleProjectSelect` com `api.projects.getAll()`
+- [x] Chamar `api.production.startSession()` ao iniciar operação
+- [x] Chamar `api.production.logProduction()` a cada bobina registrada
+- [x] Implementar criação automática de `work_items` no backend
+- [x] Atualizar contador do projeto em tempo real
+- [x] Implementar pause/resume com `api.production.pause/resume()`
+- [x] Chamar `api.production.finishSession()` ao finalizar
+- [x] Buscar contador de produção do backend (persistente)
+- [x] Buscar fila de espera do backend
+
+**Fluxo Implementado:**
+1. ✅ Operador seleciona operador → busca do banco
+2. ✅ Operador seleciona máquina → busca do banco
+3. ✅ Operador seleciona projeto → busca do banco
+4. ✅ Sistema chama `startSession()` → cria log no banco
+5. ✅ Operador escaneia NS → chama `logProduction()` → cria `work_item`
+6. ✅ Sistema incrementa contador do projeto automaticamente
+7. ✅ Operador finaliza → chama `finishSession()` → libera máquina
+8. ✅ Contador persiste ao atualizar página (busca do banco)
+
+**Data de Conclusão:** 15/12/2025
+
+##### 3.2. Solda do Elo (Estação Unitária) ✅ COMPLETO
+**Tarefas:**
+- [x] Implementar mesma lógica da Bobinagem
+- [x] Validar que bobina existe no banco antes de processar
+- [x] Atualizar `current_station_id` do `work_item`
+- [x] Registrar log de produção
+- [x] Buscar contador de produção do backend (persistente) ✅ **CORRIGIDO 15/12/2025**
+- [x] Buscar fila de espera do backend
+- [x] Implementar consumo FIFO automático
+
+**Correção Implementada (15/12/2025):**
+- ✅ Contador agora busca dados reais do backend ao carregar
+- ✅ Atualiza com total real após cada produção
+- ✅ Não zera mais ao atualizar a página (F5)
+- ✅ Calcula total somando `quantity` de logs FINISH com status OK
+
+**Data de Conclusão:** 15/12/2025
 
 ##### 3.3. Montagem do Núcleo (Estação de Montagem)
 **Tarefas:**

@@ -13,6 +13,7 @@ import {
   StartBatchDTO,
   FinishBatchDTO
 } from '../types/index.js';
+import * as materialFlowService from './materialFlowService.js';
 
 /**
  * Inicia uma operação em lote
@@ -172,6 +173,28 @@ export async function finishBatch(data: FinishBatchDTO): Promise<BatchOperation>
 
     if (workItemsError) {
       console.error('Erro ao atualizar work_items:', workItemsError);
+    }
+    
+    // ✅ MOVIMENTAÇÃO AUTOMÁTICA: Mover todos os items do lote para próxima estação
+    try {
+      // Buscar dados do projeto do primeiro work_item (todos devem ser do mesmo projeto)
+      const firstItemId = batch.work_item_ids[0];
+      const projectData = await materialFlowService.getWorkItemProject(firstItemId);
+      
+      if (projectData) {
+        const nextStation = await materialFlowService.moveBatchToNextStation(
+          batch.work_item_ids,
+          batch.station_id,
+          projectData
+        );
+        
+        if (nextStation) {
+          console.log(`✅ Lote de ${batch.work_item_ids.length} items movido automaticamente para: ${nextStation}`);
+        }
+      }
+    } catch (error) {
+      console.error('⚠️ Erro ao mover lote para próxima estação:', error);
+      // Não bloqueia o fluxo, apenas loga o erro
     }
   }
 

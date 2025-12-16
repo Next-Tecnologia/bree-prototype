@@ -5,8 +5,8 @@ import { StationLayout } from '../Layout/StationLayout';
 import { TimerDisplay } from '../TimerDisplay';
 import { RhythmMonitor } from '../RhythmMonitor';
 import { ProjectMonitor } from '../ProjectMonitor';
-import { MOCK_PROJECTS } from '../../data/stations';
 import { Project } from '../../types';
+import { api } from '../../services/api';
 
 interface WeldingStationProps {
   title: string;
@@ -29,9 +29,73 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
   const [itemInput, setItemInput] = useState('');
   const [currentItem, setCurrentItem] = useState<string | null>(null);
   const [verificationStatus, setVerificationStatus] = useState<'idle' | 'valid' | 'invalid'>('idle');
+  
+  // ✅ NOVO: Estado para fila real do backend
+  const [queueData, setQueueData] = useState<any[]>([]);
+  const [isLoadingQueue, setIsLoadingQueue] = useState(false);
 
-  // Filter projects
-  const projectsToDisplay = projectFilter ? MOCK_PROJECTS.filter(projectFilter) : MOCK_PROJECTS.filter(p => p.status === 'in-progress');
+  // ✅ NOVO: Buscar produção real do backend ao carregar
+  useEffect(() => {
+    const fetchProductionCount = async () => {
+      if (logic.selectedProject && logic.sessionId) {
+        try {
+          const projectId = `${logic.selectedProject.piNumber}-${logic.selectedProject.item}`;
+          const history = await api.production.getHistory({
+            projectId,
+            stationId,
+          });
+          
+          // ✅ Contar apenas registros de FINISH com status OK e quantidade positiva
+          const total = history
+            .filter((log: any) => 
+              log.action === 'FINISH' && 
+              log.status === 'OK' &&
+              log.quantity > 0
+            )
+            .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
+          
+          console.log(`📊 Produção total carregada de ${stationId}:`, total);
+          setProcessedCount(total);
+        } catch (error) {
+          console.error('❌ Erro ao buscar produção:', error);
+        }
+      }
+    };
+
+    fetchProductionCount();
+  }, [logic.selectedProject, logic.sessionId, stationId]);
+
+  // ✅ NOVO: Buscar fila do backend quando projeto for selecionado
+  useEffect(() => {
+    const fetchQueue = async () => {
+      if (logic.selectedProject && logic.flowStep === 'operation') {
+        setIsLoadingQueue(true);
+        try {
+          const queue = await api.stations.getQueue(stationId);
+          console.log(`📦 Fila de ${stationId}:`, queue);
+          
+          // Filtrar apenas items do projeto selecionado
+          const filtered = queue.filter((item: any) => 
+            item.project?.pi_number === logic.selectedProject?.piNumber &&
+            item.project?.item === logic.selectedProject?.item
+          );
+          
+          setQueueData(filtered);
+          console.log(`✅ ${filtered.length} items na fila do projeto ${logic.selectedProject.piNumber}-${logic.selectedProject.item}`);
+        } catch (error) {
+          console.error('❌ Erro ao buscar fila:', error);
+        } finally {
+          setIsLoadingQueue(false);
+        }
+      }
+    };
+
+    fetchQueue();
+    
+    // Auto-refresh a cada 30 segundos
+    const interval = setInterval(fetchQueue, 30000);
+    return () => clearInterval(interval);
+  }, [logic.selectedProject, logic.flowStep, stationId, processedCount]); // Atualiza quando processar item
 
   // Focus management
   useEffect(() => {
@@ -58,82 +122,143 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
     }
   }, [logic.scannedItemCode, logic.flowStep]);
 
-  const handleScan = (e: React.FormEvent) => {
+  const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (logic.isPaused) return;
 
     const scannedCode = itemInput.trim();
     if (!scannedCode) return;
 
-    // Validação: aceita qualquer código não vazio por enquanto (pode ajustar depois)
-    const isValid = true; // Aceita todos os códigos para testar
+    // ✅ VALIDAÇÃO 1: Verificar se a bobina existe na fila
+    const itemExists = queueData.find((item: any) => item.item_code === scannedCode);
     
-    if (isValid) {
-      if (requireManualStart) {
-        // Modo manual: apenas registra o código, não inicia
-        if (isWelding) {
-          // Se já está soldando, finaliza atual e registra próximo
-          setProcessedCount(prev => prev + 1);
-          setCurrentItem(scannedCode);
-          setVerificationStatus('valid');
-          logic.resetTimer();
-          setItemInput('');
-          setTimeout(() => setVerificationStatus('idle'), 2000);
-        } else {
-          // Apenas registra o código (não inicia)
-          setCurrentItem(scannedCode);
-          setVerificationStatus('valid');
-          setItemInput('');
-          setTimeout(() => setVerificationStatus('idle'), 2000);
-        }
-      } else {
-        // Modo automático (padrão)
-        if (isWelding) {
-          // Já está soldando - finaliza atual e inicia próximo automaticamente
-          setProcessedCount(prev => prev + 1);
-          setCurrentItem(scannedCode);
-          setVerificationStatus('valid');
-          logic.resetTimer(); // Reset timer para novo item
-          setItemInput('');
-          setTimeout(() => setVerificationStatus('idle'), 2000);
-        } else {
-          // Não está soldando - inicia automaticamente
-          setCurrentItem(scannedCode);
-          setIsWelding(true);
-          setVerificationStatus('valid');
-          logic.resetTimer();
-          setItemInput('');
-          setTimeout(() => setVerificationStatus('idle'), 2000);
-        }
+    if (!itemExists) {
+      // Código não existe na fila
+      setVerificationStatus('invalid');
+      alert(`❌ Bobina ${scannedCode} não encontrada na fila!\n\nVerifique se:\n- O código está correto\n- A bobina foi produzida na Bobinagem\n- A bobina ainda não foi processada`);
+      setItemInput('');
+      setTimeout(() => setVerificationStatus('idle'), 2000);
+      return;
+    }
+
+    // ✅ VALIDAÇÃO 2: Verificar se ainda há bobinas disponíveis
+    if (queueData.length === 0) {
+      setVerificationStatus('invalid');
+      alert('❌ Não há bobinas disponíveis na fila para processar!');
+      setItemInput('');
+      setTimeout(() => setVerificationStatus('idle'), 2000);
+      return;
+    }
+
+    // ✅ FLUXO AUTOMÁTICO: Sempre inicia/finaliza automaticamente
+    if (isWelding && currentItem) {
+      // Já está soldando - finaliza a atual primeiro
+      try {
+        await logic.logProduction(currentItem, 1, 'OK');
+        
+        // Atualizar contador com valor real do backend
+        const projectId = `${logic.selectedProject!.piNumber}-${logic.selectedProject!.item}`;
+        const history = await api.production.getHistory({
+          projectId,
+          stationId,
+        });
+        
+        const total = history
+          .filter((log: any) => 
+            log.action === 'FINISH' && 
+            log.status === 'OK' &&
+            log.quantity > 0
+          )
+          .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
+        
+        setProcessedCount(total);
+        
+        // Agora inicia a próxima bobina automaticamente
+        setCurrentItem(scannedCode);
+        setVerificationStatus('valid');
+        logic.resetTimer();
+        setItemInput('');
+        setTimeout(() => setVerificationStatus('idle'), 2000);
+        
+      } catch (error: any) {
+        const errorMessage = error?.message || 'Erro ao finalizar bobina anterior';
+        alert(`❌ ERRO: ${errorMessage}`);
+        console.error('Erro ao finalizar bobina anterior:', error);
+        setVerificationStatus('invalid');
+        setItemInput('');
+        setTimeout(() => setVerificationStatus('idle'), 2000);
       }
     } else {
-      // Código inválido
-      setVerificationStatus('invalid');
-      setTimeout(() => {
-        setVerificationStatus('idle');
-        setItemInput('');
-      }, 3000);
+      // Não está soldando - inicia automaticamente
+      setCurrentItem(scannedCode);
+      setIsWelding(true);
+      setVerificationStatus('valid');
+      logic.resetTimer();
+      setItemInput('');
+      setTimeout(() => setVerificationStatus('idle'), 2000);
     }
   };
 
   const handleManualStart = () => {
     if (logic.isPaused) return;
+    
+    // ✅ VALIDAÇÃO: Verificar se há bobinas na fila antes de iniciar
+    if (queueData.length === 0) {
+      alert('❌ Não há bobinas disponíveis na fila para processar!\n\nPrimeiro produza bobinas na Bobinagem.');
+      return;
+    }
+    
     setIsWelding(true);
     logic.resetTimer();
   };
 
-  const handleFinish = () => {
-    setIsWelding(false);
-    setProcessedCount(prev => prev + 1);
-    setCurrentItem(null);
-    logic.stopTimer();
+  const handleFinish = async () => {
+    if (logic.isPaused) return;
+    
+    try {
+      // Registrar produção no backend
+      // Se currentItem existe, usa ele. Se não, backend fará consumo FIFO
+      await logic.logProduction(currentItem || undefined, 1, 'OK');
+      
+      // ✅ Atualizar contador com valor real do backend
+      const projectId = `${logic.selectedProject!.piNumber}-${logic.selectedProject!.item}`;
+      const history = await api.production.getHistory({
+        projectId,
+        stationId,
+      });
+      
+      const total = history
+        .filter((log: any) => 
+          log.action === 'FINISH' && 
+          log.status === 'OK' &&
+          log.quantity > 0
+        )
+        .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
+      
+      setProcessedCount(total);
+      
+      // Atualizar UI apenas após sucesso
+      setIsWelding(false);
+      setCurrentItem(null);
+      logic.stopTimer(); // ✅ CORRIGIDO: Para o timer completamente
+      
+      // ✅ Recarregar fila após processar
+      inputRef.current?.focus();
+      
+    } catch (error: any) {
+      const errorMessage = error?.message || 'Erro ao registrar produção';
+      alert(`❌ ERRO: ${errorMessage}`);
+      console.error('Erro ao finalizar:', error);
+    }
   };
 
   // Calculations
   const totalSeconds = logic.getElapsedSeconds();
-  const currentRate = 0; 
+  const currentRate = totalSeconds > 0 ? processedCount / (totalSeconds / 3600) : 0;
   const targetRate = 5;
-  const waitingCount = logic.selectedProject ? logic.selectedProject.totalCoils - (logic.selectedProject.producedCoils || 0) : 0; 
+  
+  // ✅ CORRIGIDO: Usar fila real do backend
+  const waitingCount = queueData.length;
 
   const Metrics = (
     <>
@@ -152,13 +277,15 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
 
       <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
          <div className="flex flex-col h-full justify-between">
-            <div className="text-[#a0a0a0] text-xs uppercase tracking-wide">Fila de Espera</div>
+            <div className="text-[#a0a0a0] text-xs uppercase tracking-wide">
+              Fila de Espera {isLoadingQueue && <span className="text-xs">(atualizando...)</span>}
+            </div>
             <div className="flex items-center gap-2">
-                <div className="text-[#ffd700] font-bold text-3xl font-mono">{Math.max(0, waitingCount - processedCount)}</div>
+                <div className="text-[#ffd700] font-bold text-3xl font-mono">{waitingCount}</div>
                 <span className="text-[#555] text-sm">{unitLabel}</span>
             </div>
             <div className="h-2 bg-[#2a2a2a] rounded-full overflow-hidden">
-                <div className="h-full bg-[#ffd700]" style={{ width: '50%' }}></div>
+                <div className="h-full bg-[#ffd700]" style={{ width: waitingCount > 0 ? '100%' : '0%' }}></div>
             </div>
          </div>
       </div>
@@ -171,7 +298,6 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
       stationId={stationId} 
       logic={logic}
       metrics={Metrics}
-      projects={projectsToDisplay}
       hideMachineSelection={true}
       useScannerForSelection={useScannerForSelection}
     >

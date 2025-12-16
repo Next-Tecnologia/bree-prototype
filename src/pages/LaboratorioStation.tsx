@@ -1,237 +1,247 @@
 import React, { useState } from 'react';
-import { ArrowLeft, Play, Square, Users, AlertTriangle, X } from 'lucide-react';
+import { Play, Square, AlertTriangle, X, CheckCircle, Trash2, Microscope } from 'lucide-react';
+import { StationLayout } from '../components/Layout/StationLayout';
+import { useStationLogic } from '../hooks/useStationLogic';
 import { TimerDisplay } from '../components/TimerDisplay';
 import { BatchItemInput } from '../components/BatchItemInput';
-import { OPERATORS } from '../data/stations';
-import { Operator, FAILURE_TYPES } from '../types';
+import { FAILURE_TYPES } from '../types';
+
 interface BurnRecord {
   itemId: string;
   failureType: string;
 }
-interface LaboratorioStationProps {
-  onBack: () => void;
-}
-export function LaboratorioStation({
-  onBack
-}: LaboratorioStationProps) {
+
+export function LaboratorioStationV2() {
+  const logic = useStationLogic();
+  
+  // Local state for Lab logic
   const [batchItems, setBatchItems] = useState<string[]>([]);
-  const [selectedOperator, setSelectedOperator] = useState<Operator | null>(null);
   const [isOperating, setIsOperating] = useState(false);
   const [startTime, setStartTime] = useState<Date | null>(null);
   const [burnedItems, setBurnedItems] = useState<BurnRecord[]>([]);
-  const [selectedItem, setSelectedItem] = useState<string | null>(null);
+  const [selectedItem, setSelectedItem] = useState<string>('');
   const [selectedFailure, setSelectedFailure] = useState<string>('');
+
   const handleStart = () => {
-    if (batchItems.length > 0 && selectedOperator) {
+    if (batchItems.length > 0) {
       setIsOperating(true);
       setStartTime(new Date());
     }
   };
+
   const handleMarkBurned = () => {
     if (selectedItem && selectedFailure) {
       setBurnedItems([...burnedItems, {
         itemId: selectedItem,
         failureType: selectedFailure
       }]);
-      setSelectedItem(null);
+      setSelectedItem('');
       setSelectedFailure('');
     }
   };
+
   const handleRemoveBurned = (itemId: string) => {
     setBurnedItems(burnedItems.filter(b => b.itemId !== itemId));
   };
+
   const handleFinish = () => {
     setIsOperating(false);
     setStartTime(null);
     setBatchItems([]);
-    setSelectedOperator(null);
     setBurnedItems([]);
+    // Reset station logic state if needed, usually we keep operator logged in
   };
-  return <div className="min-h-screen bg-[#1a1a1a] p-6">
-      <div className="max-w-6xl mx-auto">
-        {/* Header */}
-        <div className="mb-8">
-          <button onClick={onBack} className="flex items-center gap-2 text-[#a0a0a0] hover:text-white mb-4 transition-colors">
-            <ArrowLeft className="w-5 h-5" />
-            <span className="font-medium">Voltar ao Dashboard</span>
-          </button>
 
-          <div className="flex items-center gap-6">
-            <img src="/Bree_principal-RGB.png" alt="Bree" className="h-10" />
-            <div className="border-l-2 border-[#3a3a3a] pl-6">
-              <h1 className="text-3xl font-bold mb-1">Laboratório</h1>
-              <div className="text-[#a0a0a0] text-sm">
-                Testes finais • Registro de falhas
-              </div>
-            </div>
-          </div>
-        </div>
+  return (
+    <StationLayout
+      title="Laboratório"
+      stationId="laboratorio"
+      logic={logic}
+      hideMachineSelection={true}
+      hideOperatorSelection={true}
+      skipProjectSelection={true}
+      hideFooterActions={true}
+      alwaysShowBackButton={true}
+    >
+      <div className="h-full flex flex-col">
+        {!isOperating ? (
+          /* SETUP MODE */
+          <div className="max-w-4xl mx-auto w-full space-y-6 animate-fade-in">
+            <div className="bg-[#2a2a2a] p-6 rounded-xl border border-[#3a3a3a]">
+              
+              <h2 className="text-2xl font-bold mb-6 text-white flex items-center gap-3">
+                <Microscope className="w-8 h-8 text-[#00ff88]" />
+                Montar Lote de Teste
+              </h2>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          <div className="lg:col-span-2 space-y-6">
-            {/* Batch Input */}
-            {!isOperating && <div className="bg-[#2a2a2a] p-6 rounded-lg">
-                <h2 className="text-2xl font-bold mb-4">
-                  Adicionar Capacitores ao Lote
-                </h2>
-                <BatchItemInput items={batchItems} onItemsChange={setBatchItems} />
-              </div>}
+              <BatchItemInput items={batchItems} onItemsChange={setBatchItems} />
 
-            {/* Operator Selection */}
-            {!isOperating && batchItems.length > 0 && <div className="bg-[#2a2a2a] p-6 rounded-lg">
-                <label className="flex items-center gap-2 text-[#a0a0a0] text-sm mb-3">
-                  <Users className="w-5 h-5" />
-                  Selecionar Operador
-                </label>
-                <div className="grid grid-cols-2 gap-3 mb-6">
-                  {OPERATORS.map(operator => <button key={operator.id} onClick={() => setSelectedOperator(operator)} className={`p-4 rounded-lg text-left transition-all ${selectedOperator?.id === operator.id ? 'bg-[#00ff88] text-[#1a1a1a] border-2 border-[#00ff88]' : 'bg-[#1a1a1a] text-white border-2 border-[#3a3a3a] hover:border-[#4a4a4a]'}`}>
-                      <div className="font-bold">{operator.name}</div>
-                      <div className={`text-xs mt-1 ${selectedOperator?.id === operator.id ? 'text-[#1a1a1a] opacity-70' : 'text-[#a0a0a0]'}`}>
-                        {operator.badge}
-                      </div>
-                    </button>)}
-                </div>
-
-                <button onClick={handleStart} disabled={!selectedOperator} className={`w-full py-6 rounded-lg font-bold text-xl transition-colors flex items-center justify-center gap-3 ${selectedOperator ? 'bg-[#00ff88] text-[#1a1a1a] hover:bg-[#00dd77]' : 'bg-[#4a4a4a] text-[#a0a0a0] cursor-not-allowed'}`}>
+              <div className="mt-8">
+                <button 
+                  onClick={handleStart} 
+                  disabled={batchItems.length === 0}
+                  className={`w-full py-6 rounded-xl font-bold text-xl transition-all flex items-center justify-center gap-3 ${
+                    batchItems.length > 0
+                      ? 'bg-[#00ff88] text-[#1a1a1a] hover:bg-[#00dd77] shadow-lg shadow-[#00ff88]/20' 
+                      : 'bg-[#4a4a4a] text-[#a0a0a0] cursor-not-allowed opacity-50'
+                  }`}
+                >
                   <Play className="w-6 h-6" />
                   INICIAR TESTES
                 </button>
-              </div>}
+              </div>
+            </div>
+          </div>
+        ) : (
+          /* RUNNING MODE */
+          <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-6 min-h-0">
+            
+            {/* Left Column: Controls */}
+            <div className="flex flex-col gap-6">
+              {/* Timer Card */}
+              <div className="bg-[#2a2a2a] p-6 rounded-xl border border-[#3a3a3a] text-center">
+                <h3 className="text-[#a0a0a0] text-sm uppercase tracking-wider mb-2">Tempo Decorrido</h3>
+                <div className="flex justify-center">
+                   <TimerDisplay startTime={startTime} />
+                </div>
+              </div>
 
-            {/* Operation in Progress */}
-            {isOperating && startTime && <>
-                <div className="bg-[#2a2a2a] p-6 rounded-lg">
-                  <h2 className="text-2xl font-bold mb-6">
-                    Testes em Andamento
-                  </h2>
+              {/* Failure Registration */}
+              <div className="bg-[#2a2a2a] p-6 rounded-xl border border-[#3a3a3a] flex-1 flex flex-col">
+                <h3 className="text-xl font-bold mb-6 flex items-center gap-2 text-white">
+                  <AlertTriangle className="w-6 h-6 text-[#ff4444]" />
+                  Registrar Falha
+                </h3>
 
-                  <div className="mb-6">
-                    <TimerDisplay startTime={startTime} />
+                <div className="space-y-6 flex-1">
+                  <div>
+                    <label className="text-[#a0a0a0] text-sm mb-2 block font-bold">
+                      Selecionar Capacitor
+                    </label>
+                    <select 
+                      value={selectedItem} 
+                      onChange={e => setSelectedItem(e.target.value)} 
+                      className="w-full bg-[#1a1a1a] text-white px-4 py-4 rounded-xl border-2 border-[#3a3a3a] focus:border-[#ff4444] focus:outline-none text-lg"
+                    >
+                      <option value="">Toque para selecionar...</option>
+                      {batchItems.filter(item => !burnedItems.find(b => b.itemId === item)).map(item => (
+                        <option key={item} value={item}>
+                          {item}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  <div className="bg-[#1a1a1a] p-4 rounded-lg mb-6">
-                    <div className="text-[#a0a0a0] text-xs mb-2">
-                      Operador: {selectedOperator?.name}
-                    </div>
-                    <div className="text-[#a0a0a0] text-xs">
-                      Capacitores no lote: {batchItems.length}
-                    </div>
+                  <div>
+                    <label className="text-[#a0a0a0] text-sm mb-2 block font-bold">
+                      Tipo de Falha
+                    </label>
+                    <select 
+                      value={selectedFailure} 
+                      onChange={e => setSelectedFailure(e.target.value)} 
+                      className="w-full bg-[#1a1a1a] text-white px-4 py-4 rounded-xl border-2 border-[#3a3a3a] focus:border-[#ff4444] focus:outline-none text-lg"
+                      disabled={!selectedItem}
+                    >
+                      <option value="">Toque para selecionar...</option>
+                      {FAILURE_TYPES.map(type => (
+                        <option key={type} value={type}>
+                          {type}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
-                  <button onClick={handleFinish} className="w-full bg-[#0066ff] text-white py-6 rounded-lg font-bold text-xl hover:bg-[#0055dd] transition-colors flex items-center justify-center gap-3">
-                    <Square className="w-6 h-6" />
-                    FINALIZAR TESTES
+                  <button 
+                    onClick={handleMarkBurned} 
+                    disabled={!selectedItem || !selectedFailure} 
+                    className={`w-full py-6 rounded-xl font-bold text-lg transition-all mt-auto ${
+                      selectedItem && selectedFailure 
+                        ? 'bg-[#ff4444] text-white hover:bg-[#dd3333] shadow-lg shadow-[#ff4444]/20' 
+                        : 'bg-[#4a4a4a] text-[#a0a0a0] cursor-not-allowed opacity-50'
+                    }`}
+                  >
+                    REGISTRAR FALHA
                   </button>
                 </div>
+              </div>
+            </div>
 
-                {/* Burn Registration */}
-                <div className="bg-[#2a2a2a] p-6 rounded-lg">
-                  <h2 className="text-xl font-bold mb-4 flex items-center gap-2">
-                    <AlertTriangle className="w-6 h-6 text-[#ff4444]" />
-                    Registrar Falha
-                  </h2>
+            {/* Right Column: Status & List */}
+            <div className="flex flex-col gap-6 min-h-0">
+              
+              {/* Metrics */}
+              <div className="grid grid-cols-3 gap-4">
+                <div className="bg-[#1a1a1a] p-4 rounded-xl border border-[#3a3a3a] text-center">
+                  <div className="text-[#a0a0a0] text-xs mb-1 uppercase">Total</div>
+                  <div className="text-white font-bold text-3xl">{batchItems.length}</div>
+                </div>
+                <div className="bg-[#1a1a1a] p-4 rounded-xl border border-[#3a3a3a] text-center relative overflow-hidden">
+                  <div className="absolute inset-0 bg-[#00ff88]/5"></div>
+                  <div className="text-[#a0a0a0] text-xs mb-1 uppercase relative z-10">Aprovados</div>
+                  <div className="text-[#00ff88] font-bold text-3xl relative z-10">{batchItems.length - burnedItems.length}</div>
+                </div>
+                <div className="bg-[#1a1a1a] p-4 rounded-xl border border-[#3a3a3a] text-center relative overflow-hidden">
+                  <div className="absolute inset-0 bg-[#ff4444]/5"></div>
+                  <div className="text-[#a0a0a0] text-xs mb-1 uppercase relative z-10">Falhas</div>
+                  <div className="text-[#ff4444] font-bold text-3xl relative z-10">{burnedItems.length}</div>
+                </div>
+              </div>
 
-                  <div className="space-y-4">
-                    <div>
-                      <label className="text-[#a0a0a0] text-sm mb-2 block">
-                        Selecionar Capacitor
-                      </label>
-                      <select value={selectedItem || ''} onChange={e => setSelectedItem(e.target.value)} className="w-full bg-[#1a1a1a] text-white px-4 py-3 rounded-lg border-2 border-[#3a3a3a] focus:border-[#ff4444] focus:outline-none">
-                        <option value="">Selecione...</option>
-                        {batchItems.filter(item => !burnedItems.find(b => b.itemId === item)).map(item => <option key={item} value={item}>
-                              {item}
-                            </option>)}
-                      </select>
-                    </div>
-
-                    <div>
-                      <label className="text-[#a0a0a0] text-sm mb-2 block">
-                        Tipo de Falha
-                      </label>
-                      <select value={selectedFailure} onChange={e => setSelectedFailure(e.target.value)} className="w-full bg-[#1a1a1a] text-white px-4 py-3 rounded-lg border-2 border-[#3a3a3a] focus:border-[#ff4444] focus:outline-none" disabled={!selectedItem}>
-                        <option value="">Selecione...</option>
-                        {FAILURE_TYPES.map(type => <option key={type} value={type}>
-                            {type}
-                          </option>)}
-                      </select>
-                    </div>
-
-                    <button onClick={handleMarkBurned} disabled={!selectedItem || !selectedFailure} className={`w-full py-4 rounded-lg font-bold transition-colors ${selectedItem && selectedFailure ? 'bg-[#ff4444] text-white hover:bg-[#dd3333]' : 'bg-[#4a4a4a] text-[#a0a0a0] cursor-not-allowed'}`}>
-                      REGISTRAR FALHA
-                    </button>
-                  </div>
-
-                  {burnedItems.length > 0 && <div className="mt-6">
-                      <div className="text-[#a0a0a0] text-sm mb-3">
-                        Falhas Registradas:
-                      </div>
-                      <div className="space-y-2">
-                        {burnedItems.map(burn => <div key={burn.itemId} className="bg-[#ff4444] bg-opacity-10 border border-[#ff4444] p-3 rounded-lg">
-                            <div className="flex items-center justify-between">
-                              <div>
-                                <div className="text-white font-mono text-sm">
-                                  {burn.itemId}
-                                </div>
-                                <div className="text-[#ff4444] text-xs mt-1">
-                                  {burn.failureType}
-                                </div>
+              {/* List */}
+              <div className="bg-[#2a2a2a] rounded-xl border border-[#3a3a3a] flex-1 flex flex-col min-h-0 overflow-hidden">
+                <div className="p-4 border-b border-[#3a3a3a] bg-[#222]">
+                  <h3 className="font-bold text-white">Status do Lote</h3>
+                </div>
+                <div className="overflow-y-auto flex-1 p-4 space-y-3">
+                  {batchItems.map(item => {
+                    const burned = burnedItems.find(b => b.itemId === item);
+                    return (
+                      <div key={item} className={`p-4 rounded-lg border flex justify-between items-center ${
+                        burned 
+                          ? 'bg-[#ff4444]/10 border-[#ff4444]/30' 
+                          : 'bg-[#1a1a1a] border-[#3a3a3a]'
+                      }`}>
+                        <div className="flex items-center gap-3">
+                          {burned ? (
+                            <AlertTriangle className="w-5 h-5 text-[#ff4444]" />
+                          ) : (
+                            <CheckCircle className="w-5 h-5 text-[#00ff88]" />
+                          )}
+                          <div>
+                            <div className="text-white font-mono font-bold">{item}</div>
+                            {burned && (
+                              <div className="text-[#ff4444] text-xs mt-1 font-bold">
+                                {burned.failureType}
                               </div>
-                              <button onClick={() => handleRemoveBurned(burn.itemId)} className="text-[#ff4444] hover:text-[#ff6666]">
-                                <X className="w-5 h-5" />
-                              </button>
-                            </div>
-                          </div>)}
+                            )}
+                          </div>
+                        </div>
+                        {burned && (
+                          <button 
+                            onClick={() => handleRemoveBurned(item)}
+                            className="p-2 text-[#a0a0a0] hover:text-[#ff4444] transition-colors"
+                          >
+                            <Trash2 className="w-5 h-5" />
+                          </button>
+                        )}
                       </div>
-                    </div>}
+                    );
+                  })}
                 </div>
-              </>}
+              </div>
+
+              {/* Finish Button */}
+              <button 
+                onClick={handleFinish} 
+                className="w-full bg-[#0066ff] text-white py-6 rounded-xl font-bold text-xl hover:bg-[#0055dd] transition-colors flex items-center justify-center gap-3 shadow-lg shadow-[#0066ff]/20"
+              >
+                <Square className="w-6 h-6" />
+                FINALIZAR TESTES
+              </button>
+            </div>
           </div>
-
-          {/* Right Column - Batch Info */}
-          {batchItems.length > 0 && <div className="bg-[#2a2a2a] p-6 rounded-lg">
-              <h2 className="text-xl font-bold mb-4">Lote Atual</h2>
-              <div className="space-y-4">
-                <div className="bg-[#1a1a1a] p-4 rounded-lg text-center">
-                  <div className="text-[#a0a0a0] text-sm mb-1">Total</div>
-                  <div className="text-[#00ff88] font-bold text-3xl">
-                    {batchItems.length}
-                  </div>
-                </div>
-
-                {isOperating && <>
-                    <div className="bg-[#1a1a1a] p-4 rounded-lg text-center">
-                      <div className="text-[#a0a0a0] text-sm mb-1">
-                        Aprovados
-                      </div>
-                      <div className="text-[#00ff88] font-bold text-2xl">
-                        {batchItems.length - burnedItems.length}
-                      </div>
-                    </div>
-
-                    <div className="bg-[#1a1a1a] p-4 rounded-lg text-center">
-                      <div className="text-[#a0a0a0] text-sm mb-1">
-                        Com Falha
-                      </div>
-                      <div className="text-[#ff4444] font-bold text-2xl">
-                        {burnedItems.length}
-                      </div>
-                    </div>
-                  </>}
-              </div>
-
-              <div className="mt-6 space-y-2 max-h-96 overflow-y-auto">
-                {batchItems.map(item => {
-              const burned = burnedItems.find(b => b.itemId === item);
-              return <div key={item} className={`p-3 rounded-lg ${burned ? 'bg-[#ff4444] bg-opacity-10 border border-[#ff4444]' : 'bg-[#1a1a1a]'}`}>
-                      <div className="text-white font-mono text-sm">{item}</div>
-                      {burned && <div className="text-[#ff4444] text-xs mt-1">
-                          {burned.failureType}
-                        </div>}
-                    </div>;
-            })}
-              </div>
-            </div>}
-        </div>
+        )}
       </div>
-    </div>;
+    </StationLayout>
+  );
 }

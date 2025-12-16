@@ -1,286 +1,280 @@
-import React, { useState } from 'react';
-import { ArrowLeft, Plus, Users, Cpu, Package, TrendingUp } from 'lucide-react';
-import { ProgressBar } from '../components/ProgressBar';
-import { MOCK_PROJECTS, OPERATORS, MACHINES } from '../data/stations';
-import { Project, Operator, Machine } from '../types';
-interface BobinagemStationProps {
-  onBack: () => void;
-}
-export function BobinagemStation({
-  onBack
-}: BobinagemStationProps) {
-  const [selectedProject, setSelectedProject] = useState<Project | null>(null);
-  const [selectedOperator, setSelectedOperator] = useState<Operator | null>(null);
-  const [selectedMachine, setSelectedMachine] = useState<Machine | null>(null);
-  const [isProducing, setIsProducing] = useState(false);
-  const [sessionCount, setSessionCount] = useState(0);
-  const [projectCode, setProjectCode] = useState('');
-  const handleProjectScan = (e: React.FormEvent) => {
-    e.preventDefault();
-    // Parse PI-item format (e.g., "55879-01")
-    const parts = projectCode.split('-');
-    if (parts.length === 2) {
-      const project = MOCK_PROJECTS.find(p => p.piNumber === parts[0] && p.item === parts[1]);
-      if (project) {
-        setSelectedProject(project);
-        setProjectCode('');
+import React, { useState, useRef, useEffect } from 'react';
+import { Minus, Barcode, ScanLine } from 'lucide-react';
+import { useStationLogic } from '../hooks/useStationLogic';
+import { StationLayout } from '../components/Layout/StationLayout';
+import { TimerDisplay } from '../components/TimerDisplay';
+import { RhythmMonitor } from '../components/RhythmMonitor';
+import { ProjectMonitor } from '../components/ProjectMonitor';
+
+export function BobinagemStationV2() {
+  const logic = useStationLogic();
+  const inputRef = useRef<HTMLInputElement>(null);
+  
+  const [coilCount, setCoilCount] = useState(0);
+  const [coilInput, setCoilInput] = useState('');
+  
+  // ✅ Novas features de controle
+  const [lastLogTime, setLastLogTime] = useState(0);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [processedCodes, setProcessedCodes] = useState<Set<string>>(new Set());
+
+  // Reset count when project changes
+  useEffect(() => {
+    if (!logic.selectedProject) {
+        setCoilCount(0);
+        setProcessedCodes(new Set());
+    } else {
+        // Resetar coilCount apenas para nova sessão (não para recuperação)
+        if (!logic.sessionId) {
+            setCoilCount(0);
+            setProcessedCodes(new Set());
+        }
+    }
+  }, [logic.selectedProject, logic.sessionId]);
+
+  // Gerenciar cooldown
+  useEffect(() => {
+    if (cooldownSeconds > 0) {
+      const timer = setInterval(() => {
+        setCooldownSeconds(prev => prev - 1);
+      }, 1000);
+      return () => clearInterval(timer);
+    }
+  }, [cooldownSeconds]);
+
+  // ✅ Escutar evento de recuperação de sessão para restaurar contador
+  useEffect(() => {
+    const handleSessionRecovered = (event: Event) => {
+      const customEvent = event as CustomEvent;
+      const { totalProduced } = customEvent.detail;
+      setCoilCount(totalProduced);
+    };
+
+    window.addEventListener('session-recovered', handleSessionRecovered);
+    
+    return () => {
+      window.removeEventListener('session-recovered', handleSessionRecovered);
+    };
+  }, []);
+
+  // Focus
+  useEffect(() => {
+    if (logic.flowStep === 'operation' && !logic.isPaused) {
+      setTimeout(() => inputRef.current?.focus(), 100);
+    }
+  }, [logic.flowStep, logic.isPaused]);
+
+  const handleIncrementCoil = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (logic.isPaused) return;
+    
+    // ✅ Bloqueio de 10s entre apontamentos
+    if (cooldownSeconds > 0) {
+        return;
+    }
+
+    let itemCode: string | undefined = undefined;
+    if (coilInput.trim()) {
+      itemCode = coilInput.trim();
+      
+      // 🚫 BLOQUEIO IMEDIATO DE DUPLICIDADE (CACHE LOCAL)
+      if (processedCodes.has(itemCode)) {
+          const audio = new Audio('/error-beep.mp3'); 
+          audio.play().catch(() => {});
+          alert(`❌ BLOQUEIO: O item ${itemCode} já foi registrado nesta sessão!`);
+          setCoilInput('');
+          inputRef.current?.focus();
+          return;
+      }
+    }
+    
+    // ✅ Registrar produção no backend com tratamento de erro
+    try {
+      const result = await logic.logProduction(itemCode, 1, 'OK');
+      
+      // Se o backend gerou um novo código, vamos usá-lo
+      const finalItemCode = itemCode || (result as any)?.itemCode;
+      if (!finalItemCode) {
+        throw new Error("Ocorreu um erro ao registrar a bobina. O código não foi gerado.");
+      }
+      
+      // ✅ Sucesso: Atualizar estados
+      setCoilCount(prev => prev + 1);
+      setProcessedCodes(prev => new Set(prev).add(finalItemCode)); // Adiciona ao cache local
+      
+      // Ativar cooldown
+      setCooldownSeconds(10);
+      setLastLogTime(Date.now());
+      
+      setCoilInput('');
+      inputRef.current?.focus();
+      logic.resetTimer();
+    } catch (error: any) {
+      const errorMessage = error?.message || 'Erro desconhecido ao registrar produção';
+      const audio = new Audio('/error-beep.mp3');
+      audio.play().catch(() => {});
+      
+      alert(`❌ ERRO: ${errorMessage}`);
+      
+      setCoilInput('');
+      inputRef.current?.focus();
+    }
+  };
+
+  const handleDecrementCoil = async () => {
+    if (logic.isPaused) return;
+    if (coilCount > 0) {
+      const reason = prompt('Justifique a redução:');
+      if (reason) {
+        setCoilCount(prev => prev - 1);
+        
+        // Registrar decremento no backend com justificativa
+        const itemCode = `${logic.selectedProject?.piNumber}-${logic.selectedProject?.item}/BOB-${String(coilCount).padStart(4, '0')}`;
+        
+        try {
+          await logic.logProduction(itemCode, -1, 'NOK', `Decremento: ${reason}`);
+          console.log('✅ Decremento registrado:', itemCode, reason);
+        } catch (error) {
+          console.error('❌ Erro ao registrar decremento:', error);
+        }
       }
     }
   };
-  const handleStartProduction = () => {
-    if (selectedProject && selectedOperator && selectedMachine) {
-      setIsProducing(true);
-      setSessionCount(0);
-    }
-  };
-  const handleIncrementCoil = () => {
-    if (isProducing && selectedProject) {
-      setSessionCount(prev => prev + 1);
-      selectedProject.producedCoils += 1;
-    }
-  };
-  const handleFinishSession = () => {
-    setIsProducing(false);
-    setSessionCount(0);
-    setSelectedProject(null);
-    setSelectedOperator(null);
-    setSelectedMachine(null);
-  };
-  const availableMachines = MACHINES.filter(m => m.status === 'available' || m.status === 'in-use');
-  return <div className="min-h-screen bg-[#1a1a1a] p-6">
-      <div className="max-w-6xl mx-auto">
-        {/* Header */}
-        <div className="mb-8">
-          <button onClick={onBack} className="flex items-center gap-2 text-[#a0a0a0] hover:text-white mb-4 transition-colors">
-            <ArrowLeft className="w-5 h-5" />
-            <span className="font-medium">Voltar ao Dashboard</span>
-          </button>
 
-          <div className="flex items-center gap-6">
-            <img src="/Bree_principal-RGB.png" alt="Bree" className="h-10" />
-            <div className="border-l-2 border-[#3a3a3a] pl-6">
-              <h1 className="text-3xl font-bold mb-1">Bobinagem</h1>
-              <div className="text-[#a0a0a0] text-sm">
-                Produção de bobinas para capacitores
-              </div>
-            </div>
-          </div>
-        </div>
+  // Calculations
+  const totalSeconds = logic.getElapsedSeconds();
+  const currentRate = totalSeconds > 0 ? coilCount / (totalSeconds / 3600) : 0;
+  const targetRate = 5;
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Column - Setup */}
-          <div className="lg:col-span-2 space-y-6">
-            {/* Project Selection */}
-            {!selectedProject && <div className="bg-[#2a2a2a] p-6 rounded-lg">
-                <h2 className="text-2xl font-bold mb-4 flex items-center gap-2">
-                  <Package className="w-6 h-6 text-[#00ff88]" />
-                  Selecionar Projeto
-                </h2>
-
-                <form onSubmit={handleProjectScan} className="mb-6">
-                  <input type="text" value={projectCode} onChange={e => setProjectCode(e.target.value)} placeholder="Escaneie ou digite PI-Item (ex: 55879-01)" className="w-full bg-[#1a1a1a] text-white text-xl px-6 py-4 rounded-lg border-2 border-[#4a4a4a] focus:border-[#00ff88] focus:outline-none font-mono mb-4" autoFocus />
-                  <button type="submit" className="w-full bg-[#00ff88] text-[#1a1a1a] py-4 rounded-lg font-bold text-lg hover:bg-[#00dd77] transition-colors">
-                    CONFIRMAR PROJETO
-                  </button>
-                </form>
-
-                <div className="space-y-3">
-                  <div className="text-[#a0a0a0] text-sm mb-2">
-                    Projetos em Andamento:
-                  </div>
-                  {MOCK_PROJECTS.filter(p => p.status === 'in-progress').map(project => <button key={`${project.piNumber}-${project.item}`} onClick={() => setSelectedProject(project)} className="w-full bg-[#1a1a1a] p-4 rounded-lg text-left hover:bg-[#2a2a2a] transition-colors border-2 border-[#3a3a3a] hover:border-[#00ff88]">
-                        <div className="flex items-center justify-between mb-2">
-                          <div className="text-white font-bold font-mono">
-                            {project.piNumber}-{project.item}
-                          </div>
-                          <div className="text-[#00ff88] text-sm font-bold">
-                            {Math.round(project.producedCoils / project.totalCoils * 100)}
-                            %
-                          </div>
-                        </div>
-                        <div className="text-[#a0a0a0] text-sm mb-1">
-                          {project.customerName}
-                        </div>
-                        <div className="text-white text-sm mb-2">
-                          {project.model}
-                        </div>
-                        <div className="text-xs text-[#a0a0a0]">
-                          {project.producedCoils} / {project.totalCoils} bobinas
-                        </div>
-                      </button>)}
-                </div>
-              </div>}
-
-            {/* Operator & Machine Selection */}
-            {selectedProject && !isProducing && <div className="bg-[#2a2a2a] p-6 rounded-lg">
-                <h2 className="text-2xl font-bold mb-6">Configuração</h2>
-
-                <div className="space-y-6">
-                  {/* Operator Selection */}
-                  <div>
-                    <label className="flex items-center gap-2 text-[#a0a0a0] text-sm mb-3">
-                      <Users className="w-5 h-5" />
-                      Operador
-                    </label>
-                    <div className="grid grid-cols-2 gap-3">
-                      {OPERATORS.map(operator => <button key={operator.id} onClick={() => setSelectedOperator(operator)} className={`p-4 rounded-lg text-left transition-all ${selectedOperator?.id === operator.id ? 'bg-[#00ff88] text-[#1a1a1a] border-2 border-[#00ff88]' : 'bg-[#1a1a1a] text-white border-2 border-[#3a3a3a] hover:border-[#4a4a4a]'}`}>
-                          <div className="font-bold">{operator.name}</div>
-                          <div className={`text-xs mt-1 ${selectedOperator?.id === operator.id ? 'text-[#1a1a1a] opacity-70' : 'text-[#a0a0a0]'}`}>
-                            {operator.badge}
-                          </div>
-                        </button>)}
-                    </div>
-                  </div>
-
-                  {/* Machine Selection */}
-                  <div>
-                    <label className="flex items-center gap-2 text-[#a0a0a0] text-sm mb-3">
-                      <Cpu className="w-5 h-5" />
-                      Máquina
-                    </label>
-                    <div className="grid grid-cols-2 gap-3">
-                      {availableMachines.map(machine => <button key={machine.id} onClick={() => setSelectedMachine(machine)} className={`p-4 rounded-lg text-left transition-all ${selectedMachine?.id === machine.id ? 'bg-[#00ff88] text-[#1a1a1a] border-2 border-[#00ff88]' : 'bg-[#1a1a1a] text-white border-2 border-[#3a3a3a] hover:border-[#4a4a4a]'}`}>
-                          <div className="font-bold">{machine.name}</div>
-                          <div className={`text-xs mt-1 ${selectedMachine?.id === machine.id ? 'text-[#1a1a1a] opacity-70' : 'text-[#a0a0a0]'}`}>
-                            {machine.type}
-                          </div>
-                        </button>)}
-                    </div>
-                  </div>
-
-                  <button onClick={handleStartProduction} disabled={!selectedOperator || !selectedMachine} className={`w-full py-6 rounded-lg font-bold text-xl transition-colors ${selectedOperator && selectedMachine ? 'bg-[#00ff88] text-[#1a1a1a] hover:bg-[#00dd77]' : 'bg-[#4a4a4a] text-[#a0a0a0] cursor-not-allowed'}`}>
-                    INICIAR PRODUÇÃO
-                  </button>
-                </div>
-              </div>}
-
-            {/* Production Controls */}
-            {isProducing && selectedProject && <div className="bg-[#2a2a2a] p-6 rounded-lg">
-                <h2 className="text-2xl font-bold mb-6">
-                  Produção em Andamento
-                </h2>
-
-                {/* Session Counter */}
-                <div className="bg-[#1a1a1a] p-8 rounded-lg mb-6 text-center">
-                  <div className="text-[#a0a0a0] text-sm mb-2">
-                    Bobinas Produzidas Nesta Sessão
-                  </div>
-                  <div className="text-[#00ff88] font-bold text-7xl font-mono mb-4">
-                    {sessionCount}
-                  </div>
-                  <div className="text-[#a0a0a0] text-xs">
-                    {selectedOperator?.name} • {selectedMachine?.name}
-                  </div>
-                </div>
-
-                {/* Increment Button */}
-                <button onClick={handleIncrementCoil} className="w-full bg-[#00ff88] text-[#1a1a1a] py-12 rounded-lg font-bold text-3xl hover:bg-[#00dd77] transition-all active:scale-95 flex items-center justify-center gap-4 mb-4">
-                  <Plus className="w-12 h-12" />
-                  REGISTRAR BOBINA
-                </button>
-
-                <button onClick={handleFinishSession} className="w-full bg-[#ff4444] text-white py-4 rounded-lg font-bold text-lg hover:bg-[#dd3333] transition-colors">
-                  FINALIZAR SESSÃO
-                </button>
-              </div>}
-          </div>
-
-          {/* Right Column - Project Info */}
-          {selectedProject && <div className="space-y-6">
-              <div className="bg-[#2a2a2a] p-6 rounded-lg">
-                <h2 className="text-xl font-bold mb-4">
-                  Informações do Projeto
-                </h2>
-
-                <div className="space-y-4">
-                  <div className="bg-[#1a1a1a] p-4 rounded-lg">
-                    <div className="text-[#a0a0a0] text-xs mb-1">PI-Item</div>
-                    <div className="text-white font-bold text-xl font-mono">
-                      {selectedProject.piNumber}-{selectedProject.item}
-                    </div>
-                  </div>
-
-                  <div className="bg-[#1a1a1a] p-4 rounded-lg">
-                    <div className="text-[#a0a0a0] text-xs mb-1">Cliente</div>
-                    <div className="text-white font-bold">
-                      {selectedProject.customerName}
-                    </div>
-                  </div>
-
-                  <div className="bg-[#1a1a1a] p-4 rounded-lg">
-                    <div className="text-[#a0a0a0] text-xs mb-1">Modelo</div>
-                    <div className="text-white font-bold">
-                      {selectedProject.model}
-                    </div>
-                  </div>
-
-                  <div className="bg-[#1a1a1a] p-4 rounded-lg">
-                    <ProgressBar current={selectedProject.producedCoils} total={selectedProject.totalCoils} label="Progresso Total" />
-                  </div>
-
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="bg-[#1a1a1a] p-4 rounded-lg">
-                      <div className="text-[#a0a0a0] text-xs mb-1">Tensão</div>
-                      <div className="text-white font-bold">
-                        {selectedProject.specifications.voltage}
-                      </div>
-                    </div>
-                    <div className="bg-[#1a1a1a] p-4 rounded-lg">
-                      <div className="text-[#a0a0a0] text-xs mb-1">
-                        Capacitância
-                      </div>
-                      <div className="text-white font-bold">
-                        {selectedProject.specifications.capacitance}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="bg-[#1a1a1a] p-4 rounded-lg">
-                    <div className="text-[#a0a0a0] text-xs mb-1">
-                      Bobinas por Capacitor
-                    </div>
-                    <div className="text-white font-bold text-2xl">
-                      {selectedProject.specifications.coilsPerCapacitor}
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              {/* Production Stats */}
-              <div className="bg-[#2a2a2a] p-6 rounded-lg">
-                <h2 className="text-xl font-bold mb-4 flex items-center gap-2">
-                  <TrendingUp className="w-5 h-5 text-[#00ff88]" />
-                  Estatísticas
-                </h2>
-
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between py-2 border-b border-[#3a3a3a]">
-                    <div className="text-[#a0a0a0] text-sm">
-                      Capacitores Completos
-                    </div>
-                    <div className="text-white font-bold">
-                      {Math.floor(selectedProject.producedCoils / selectedProject.specifications.coilsPerCapacitor)}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between py-2 border-b border-[#3a3a3a]">
-                    <div className="text-[#a0a0a0] text-sm">
-                      Bobinas Restantes
-                    </div>
-                    <div className="text-white font-bold">
-                      {selectedProject.totalCoils - selectedProject.producedCoils}
-                    </div>
-                  </div>
-                  <div className="flex items-center justify-between py-2">
-                    <div className="text-[#a0a0a0] text-sm">Progresso</div>
-                    <div className="text-[#00ff88] font-bold text-lg">
-                      {Math.round(selectedProject.producedCoils / selectedProject.totalCoils * 100)}
-                      %
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>}
-        </div>
+  const Metrics = (
+    <>
+      <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
+         <RhythmMonitor currentRate={currentRate} targetRate={targetRate} />
       </div>
-    </div>;
+      
+      <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
+         <ProjectMonitor 
+            label="Bobinas Produzidas"
+            type="coils"
+            completed={(logic.selectedProject?.producedCoils || 0) + coilCount} 
+            total={logic.selectedProject?.totalCoils || 0} 
+         />
+      </div>
+
+      <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
+         <ProjectMonitor 
+            label="Capacitores Prontos"
+            type="capacitors"
+            completed={Math.floor(((logic.selectedProject?.producedCoils || 0) + coilCount) / (logic.selectedProject?.specifications.coilsPerCapacitor || 1))} 
+            total={Math.floor((logic.selectedProject?.totalCoils || 0) / (logic.selectedProject?.specifications.coilsPerCapacitor || 1))} 
+         />
+      </div>
+    </>
+  );
+
+  return (
+    <StationLayout 
+      title="Bobinagem" 
+      stationId="bobinagem" 
+      logic={logic}
+      metrics={Metrics}
+    >
+        {/* Card Principal de Apontamento */}
+        <div className={`flex-1 bg-[#2a2a2a] rounded-2xl border ${logic.isPaused ? 'border-[#ffd700] shadow-[0_0_30px_rgba(255,215,0,0.15)]' : 'border-[#3a3a3a] shadow-2xl'} p-4 md:p-6 flex flex-col overflow-hidden relative transition-all h-full`}>
+            
+            {/* Header do Card (Timer e Máquina) */}
+            <div className="flex justify-between items-start w-full mb-4">
+            <TimerDisplay startTime={logic.startTime} initialSeconds={logic.accumulatedTime} />
+            <div className="text-right hidden sm:block">
+                <div className="text-[#a0a0a0] text-xs uppercase tracking-wider mb-1">
+                    {logic.isPaused ? <span className="text-[#ffd700]">Pausado</span> : 'Sessão Ativa'}
+                </div>
+                <div className="flex flex-col items-end gap-1">
+                    <div className="font-bold text-white bg-[#00ff88]/10 px-3 py-1 rounded text-sm border border-[#00ff88]/20 text-[#00ff88]">
+                    {logic.selectedMachine?.name}
+                    </div>
+                    <div className="text-xs text-[#a0a0a0] font-medium bg-[#3a3a3a] px-2 py-0.5 rounded border border-[#444]">
+                    Op. {logic.selectedOperator?.name}
+                    </div>
+                </div>
+            </div>
+            </div>
+
+            {/* Área Central (Contador e Botões) */}
+            <div className="flex-1 flex flex-col items-center justify-center gap-8 w-full max-w-4xl mx-auto">
+            
+            {/* Contador */}
+            <div className="flex flex-col items-center">
+                <span className="text-[#555] text-sm md:text-base tracking-[0.2em] uppercase font-bold mb-2">Bobinas nesta sessão</span>
+                <div className={`text-[6rem] sm:text-[8rem] md:text-[10rem] lg:text-[12rem] leading-none font-bold font-mono tabular-nums drop-shadow-2xl select-none transition-all ${logic.isPaused ? 'text-[#444]' : 'text-[#00ff88]'}`}>
+                    {coilCount}
+                </div>
+            </div>
+
+            {/* Botões de Ação */}
+            <div className="flex items-center justify-center gap-6 md:gap-12 w-full">
+                {/* Botão Menos */}
+                <button 
+                    onClick={handleDecrementCoil} 
+                    disabled={coilCount === 0 || logic.isPaused}
+                    className={`w-20 h-20 md:w-24 md:h-24 rounded-2xl flex items-center justify-center transition-all active:scale-95 border-2 shadow-lg ${
+                    coilCount > 0 && !logic.isPaused
+                        ? 'bg-[#2a2a2a] hover:bg-[#ff4444] text-white border-[#444] hover:border-[#ff4444]' 
+                        : 'bg-[#222] text-[#444] border-[#333] cursor-not-allowed'
+                    }`}
+                >
+                    <Minus className="w-8 h-8 md:w-10 md:h-10" />
+                </button>
+                
+                {/* Botão Registrar (Foca no Input / Simula Scan) */}
+                <button 
+                    onClick={(e) => {
+                    handleIncrementCoil(e);
+                    }} 
+                    disabled={logic.isPaused || cooldownSeconds > 0}
+                    className={`flex-1 max-w-md h-24 md:h-32 rounded-3xl font-bold text-2xl md:text-4xl flex items-center justify-center gap-4 transition-all active:scale-98 group border-4 ${
+                    logic.isPaused || cooldownSeconds > 0
+                        ? 'bg-[#222] text-[#444] border-[#333] cursor-not-allowed' 
+                        : 'bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] shadow-[0_0_30px_rgba(0,255,136,0.3)] hover:shadow-[0_0_40px_rgba(0,255,136,0.5)] border-[#00ff88] hover:border-[#ccffdd]'
+                    }`}
+                >
+                    <Barcode className="w-10 h-10 md:w-12 md:h-12 opacity-80 group-hover:scale-110 transition-transform" />
+                    <div className="flex flex-col items-start leading-none">
+                        <span>{cooldownSeconds > 0 ? `AGUARDE ${cooldownSeconds}s` : 'REGISTRAR'}</span>
+                        <span className="text-sm font-normal opacity-70 mt-1">
+                            {cooldownSeconds > 0 ? 'Bloqueio de segurança' : 'Escanear NS'}
+                        </span>
+                    </div>
+                </button>
+            </div>
+            </div>
+
+            {/* Footer do Card (Input Scan Invisível/Discreto mas funcional) */}
+            <div className="mt-8 w-full max-w-md mx-auto">
+            <form onSubmit={handleIncrementCoil} className="relative group">
+                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                    <ScanLine className={`h-5 w-5 ${logic.isPaused ? 'text-[#444]' : 'text-[#00ff88] animate-pulse'}`} />
+                </div>
+                <input 
+                    ref={inputRef}
+                    type="text" 
+                    value={coilInput} 
+                    onChange={e => setCoilInput(e.target.value)} 
+                    placeholder={logic.isPaused ? "Operação Pausada" : "Aguardando leitura do scanner..."}
+                    disabled={logic.isPaused}
+                    className={`w-full bg-[#1a1a1a] border-2 rounded-xl py-3 pl-10 pr-4 text-white placeholder-gray-600 focus:outline-none focus:ring-1 transition-all font-mono ${
+                    logic.isPaused 
+                        ? 'border-[#333] cursor-not-allowed text-[#555]' 
+                        : 'border-[#333] group-hover:border-[#444] focus:border-[#00ff88] focus:ring-[#00ff88]'
+                    }`}
+                    autoFocus
+                />
+                <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-xs text-[#555]">
+                    {logic.isPaused ? '[Pausado]' : '[Scanner Ativo]'}
+                </div>
+            </form>
+            </div>
+        </div>
+    </StationLayout>
+  );
 }
