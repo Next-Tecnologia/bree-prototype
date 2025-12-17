@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { Play, Square, AlertTriangle, X, CheckCircle, Trash2, Microscope } from 'lucide-react';
+import { Play, Square, AlertTriangle, X, CheckCircle, Trash2, Microscope, Plus, Package } from 'lucide-react';
 import { StationLayout } from '../components/Layout/StationLayout';
 import { useStationLogic } from '../hooks/useStationLogic';
 import { TimerDisplay } from '../components/TimerDisplay';
-import { BatchItemInput } from '../components/BatchItemInput';
 import { FAILURE_TYPES } from '../types';
+import { api } from '../services/api';
 
 interface BurnRecord {
   itemId: string;
@@ -21,6 +21,52 @@ export function LaboratorioStationV2() {
   const [burnedItems, setBurnedItems] = useState<BurnRecord[]>([]);
   const [selectedItem, setSelectedItem] = useState<string>('');
   const [selectedFailure, setSelectedFailure] = useState<string>('');
+  
+  // Input state
+  const [inputCode, setInputCode] = useState('');
+  const [isValidating, setIsValidating] = useState(false);
+
+  const handleAddItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = inputCode.trim();
+    if (!code) return;
+    
+    if (batchItems.includes(code)) {
+      alert('Item já adicionado ao lote.');
+      setInputCode('');
+      return;
+    }
+
+    setIsValidating(true);
+    try {
+      // 1. Extract Project ID
+      const match = code.match(/^(\d+-\d+)\//);
+      const projectId = match ? match[1] : null;
+
+      if (!projectId) {
+        throw new Error('Formato inválido. Use PI-ITEM/SEQ (ex: 55123-01/001)');
+      }
+
+      // 2. Validate Item in Backend
+      const validation = await api.production.validateItem(code, projectId, 'laboratorio');
+      
+      if (!validation.isValid) {
+        throw new Error(validation.message);
+      }
+
+      // 3. Add to batch
+      setBatchItems([...batchItems, code]);
+      setInputCode('');
+    } catch (error: any) {
+      alert(`Erro: ${error.message}`);
+    } finally {
+      setIsValidating(false);
+    }
+  };
+
+  const handleRemoveItem = (item: string) => {
+    setBatchItems(batchItems.filter(i => i !== item));
+  };
 
   const handleStart = () => {
     if (batchItems.length > 0) {
@@ -44,12 +90,81 @@ export function LaboratorioStationV2() {
     setBurnedItems(burnedItems.filter(b => b.itemId !== itemId));
   };
 
-  const handleFinish = () => {
-    setIsOperating(false);
-    setStartTime(null);
-    setBatchItems([]);
-    setBurnedItems([]);
-    // Reset station logic state if needed, usually we keep operator logged in
+  const handleFinish = async () => {
+    if (batchItems.length === 0) return;
+
+    try {
+      // Registrar resultados para cada item
+      for (const itemCode of batchItems) {
+        const failure = burnedItems.find(b => b.itemId === itemCode);
+        const match = itemCode.match(/^(\d+-\d+)\//);
+        const projectId = match ? match[1] : '';
+
+        // Buscar operador da sessão (se houver) ou null
+        const operatorId = logic.selectedOperator?.id;
+
+        if (failure) {
+          // REPROVADO (NOK)
+          // 1. Log de Produção NOK
+          await api.production.logProduction({
+            sessionId: logic.sessionId || undefined, // Opcional no backend
+            stationId: 'laboratorio',
+            operatorId: operatorId,
+            projectId: projectId,
+            action: 'FINISH',
+            status: 'NOK',
+            itemCode: itemCode,
+            notes: failure.failureType
+          });
+
+          // 2. Registro de Qualidade
+          // Precisamos buscar o ID do work_item primeiro? 
+          // O registerTest pede workItemId (UUID).
+          // Vou assumir que validateItem já garantiu que existe.
+          // Vou buscar workItem pelo code para pegar o ID.
+          // Na verdade, logProduction já deve ter lidado com isso, mas qualityService pede ID.
+          // Vou fazer um fetch rápido ou alterar registerTest para aceitar itemCode?
+          // registerTest pede workItemId.
+          // Vou buscar o ID.
+          const validation = await api.production.validateItem(itemCode, projectId);
+          if (validation.item?.id) {
+             await api.quality.registerTest({
+               workItemId: validation.item.id,
+               stationId: 'laboratorio',
+               operatorId: operatorId,
+               result: 'rejected',
+               failureType: failure.failureType,
+               actionTaken: 'rework', // Assumindo rework por padrão conforme requisito "reparadas"
+               canRecover: true
+             });
+          }
+
+        } else {
+          // APROVADO (OK)
+          await api.production.logProduction({
+            sessionId: logic.sessionId || undefined,
+            stationId: 'laboratorio',
+            operatorId: operatorId,
+            projectId: projectId,
+            action: 'FINISH',
+            status: 'OK',
+            itemCode: itemCode
+          });
+        }
+      }
+
+      alert('Testes finalizados com sucesso!');
+      
+      // Reset
+      setIsOperating(false);
+      setStartTime(null);
+      setBatchItems([]);
+      setBurnedItems([]);
+      
+    } catch (error: any) {
+      console.error('Erro ao finalizar testes:', error);
+      alert(`Erro ao finalizar: ${error.message}`);
+    }
   };
 
   return (
@@ -58,7 +173,7 @@ export function LaboratorioStationV2() {
       stationId="laboratorio"
       logic={logic}
       hideMachineSelection={true}
-      hideOperatorSelection={true}
+      hideOperatorSelection={true} // Sem seleção de operador
       skipProjectSelection={true}
       hideFooterActions={true}
       alwaysShowBackButton={true}
@@ -74,7 +189,53 @@ export function LaboratorioStationV2() {
                 Montar Lote de Teste
               </h2>
 
-              <BatchItemInput items={batchItems} onItemsChange={setBatchItems} />
+              {/* Input Manual com Validação */}
+              <div className="mb-4">
+                <form onSubmit={handleAddItem} className="flex gap-2">
+                  <input 
+                    type="text" 
+                    value={inputCode} 
+                    onChange={e => setInputCode(e.target.value)} 
+                    placeholder="Escaneie o código (ex: 55123-01/001)" 
+                    className="flex-1 bg-[#1a1a1a] text-white px-4 py-3 rounded-lg border-2 border-[#3a3a3a] focus:border-[#00ff88] focus:outline-none font-mono text-sm"
+                    disabled={isValidating}
+                    autoFocus
+                  />
+                  <button 
+                    type="submit" 
+                    disabled={isValidating || !inputCode.trim()}
+                    className={`px-6 py-3 rounded-lg font-bold flex items-center gap-2 transition-colors ${
+                      isValidating || !inputCode.trim() 
+                        ? 'bg-[#3a3a3a] text-[#555] cursor-not-allowed'
+                        : 'bg-[#00ff88] text-[#1a1a1a] hover:bg-[#00dd77]'
+                    }`}
+                  >
+                    {isValidating ? 'Validando...' : <><Plus className="w-5 h-5" /> ADICIONAR</>}
+                  </button>
+                </form>
+              </div>
+
+              {/* Lista de Itens */}
+              {batchItems.length > 0 && (
+                <div className="space-y-2">
+                  <div className="text-[#a0a0a0] text-sm mb-2">
+                    {batchItems.length} capacitor(es) adicionado(s):
+                  </div>
+                  <div className="max-h-64 overflow-y-auto space-y-2">
+                    {batchItems.map(item => (
+                      <div key={item} className="flex items-center justify-between bg-[#1a1a1a] px-4 py-3 rounded-lg border border-[#3a3a3a]">
+                        <div className="flex items-center gap-3">
+                          <Package className="w-4 h-4 text-[#00ff88]" />
+                          <span className="text-white font-mono text-sm">{item}</span>
+                        </div>
+                        <button onClick={() => handleRemoveItem(item)} className="text-[#ff4444] hover:text-[#ff6666] transition-colors">
+                          <X className="w-5 h-5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
 
               <div className="mt-8">
                 <button 

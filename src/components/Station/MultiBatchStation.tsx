@@ -1,16 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Play, Square, ScanLine, CheckCircle, AlertTriangle, X, Clock, Settings, AlertCircle, Trash2 } from 'lucide-react';
+import { Square, ScanLine, CheckCircle, AlertTriangle, Clock, Settings, AlertCircle, Trash2 } from 'lucide-react';
 import { StationLayout } from '../Layout/StationLayout';
 import { useStationLogic } from '../../hooks/useStationLogic';
 import { TimerDisplay } from '../TimerDisplay';
 import { Machine } from '../../types';
-import { MOCK_PROJECTS } from '../../data/stations';
+import { api } from '../../services/api';
 
 type MachineStatus = 'available' | 'setup' | 'running' | 'finished';
 type OperationType = 'Impregnação' | 'Secagem';
 
 interface BatchItem {
   code: string;
+  id?: string;
   timestamp: Date;
   isValid: boolean;
   projectInfo?: string;
@@ -28,12 +29,14 @@ interface MultiBatchStationProps {
 
 function MachineControlCard({ 
   machine, 
+  stationId,
   hideOperationType, 
   hideSaasAlert,
   isCountdown,
   countdownSeconds
 }: { 
   machine: Machine; 
+  stationId: string;
   hideOperationType?: boolean; 
   hideSaasAlert?: boolean;
   isCountdown?: boolean;
@@ -44,13 +47,15 @@ function MachineControlCard({
   const [operationType, setOperationType] = useState<OperationType | null>(null);
   const [items, setItems] = useState<BatchItem[]>([]);
   const [startTime, setStartTime] = useState<Date | null>(null);
+  const [batchId, setBatchId] = useState<string | null>(null);
   
   // Input State
   const [inputCode, setInputCode] = useState('');
   const [lastScanStatus, setLastScanStatus] = useState<'success' | 'error' | null>(null);
+  const [errorMessage, setErrorMessage] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
 
-  // Timer logic for display update
+  // Timer update
   const [, setTick] = useState(0);
   useEffect(() => {
     let interval: NodeJS.Timeout;
@@ -60,10 +65,49 @@ function MachineControlCard({
     return () => clearInterval(interval);
   }, [status]);
 
+  // Restore Active Batches on Mount
+  useEffect(() => {
+    const checkActiveBatch = async () => {
+      try {
+        const activeBatches = await api.batch.getActive(stationId);
+        // Find batch for this machine
+        const myBatch = activeBatches.find((b: any) => b.machine_id === machine.id);
+        
+        if (myBatch) {
+          setBatchId(myBatch.id);
+          setStartTime(new Date(myBatch.start_time));
+          setStatus('running');
+          
+          // Restore items
+          const workItems = await api.batch.getWorkItems(myBatch.id);
+          const restoredItems = workItems.map((wi: any) => ({
+            code: wi.item_code,
+            id: wi.id,
+            timestamp: new Date(wi.updated_at),
+            isValid: true,
+            projectInfo: 'Item em processo'
+          }));
+          setItems(restoredItems);
+
+          // Restore Operation Type from LocalStorage
+          const savedType = localStorage.getItem(`batch_op_type_${myBatch.id}`);
+          if (savedType) {
+            setOperationType(savedType as OperationType);
+          }
+        }
+      } catch (error) {
+        console.error('Erro ao buscar lotes ativos:', error);
+      }
+    };
+    
+    checkActiveBatch();
+  }, [machine.id, stationId]);
+
   const handleStartSetup = () => {
     setStatus('setup');
     setItems([]);
     setOperationType(null);
+    setTimeout(() => inputRef.current?.focus(), 100);
   };
 
   const handleCancelSetup = () => {
@@ -72,61 +116,111 @@ function MachineControlCard({
     setOperationType(null);
   };
 
-  const handleScan = (e: React.FormEvent) => {
+  const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!inputCode.trim()) return;
 
     const code = inputCode.trim();
     
-    // Validate format PI-Item/Seq
-    const parts = code.split('-');
-    let isValid = false;
-    let projectInfo = '';
-
-    if (parts.length >= 2) {
-      const piNumber = parts[0];
-      const rest = parts[1].split('/');
-      const item = rest[0];
-      
-      const project = MOCK_PROJECTS.find(p => p.piNumber === piNumber && p.item === item);
-      if (project) {
-        isValid = true;
-        projectInfo = `${project.customerName} (${project.model})`;
-      }
+    // Check duplicates locally
+    if (items.some(i => i.code === code)) {
+        setErrorMessage('Item já adicionado ao lote');
+        setLastScanStatus('error');
+        setTimeout(() => { setLastScanStatus(null); setErrorMessage(''); }, 2000);
+        setInputCode('');
+        return;
     }
 
-    const newItem: BatchItem = {
-      code,
-      timestamp: new Date(),
-      isValid,
-      projectInfo
-    };
+    try {
+      // Parse format PI-Item/Seq
+      const match = code.match(/^(\d+-\d+)\//);
+      if (!match) throw new Error('Formato inválido');
+      const projectId = match[1];
 
-    setItems(prev => [newItem, ...prev]); // Add to top
-    setInputCode('');
-    
-    if (isValid) {
+      // Validate in backend (check queue/station)
+      const validation = await api.production.validateItem(code, projectId, stationId);
+      
+      if (!validation.isValid) {
+        throw new Error(validation.message);
+      }
+
+      const newItem: BatchItem = {
+        code,
+        id: validation.item?.id, // Capture work_item_id
+        timestamp: new Date(),
+        isValid: true,
+        projectInfo: `Projeto ${projectId}`
+      };
+
+      setItems(prev => [newItem, ...prev]);
       setLastScanStatus('success');
-    } else {
+      setInputCode('');
+
+    } catch (error: any) {
+      console.error(error);
+      setErrorMessage(error.message || 'Erro ao validar item');
       setLastScanStatus('error');
     }
     
-    setTimeout(() => setLastScanStatus(null), 2000);
+    setTimeout(() => { setLastScanStatus(null); setErrorMessage(''); }, 2000);
+    inputRef.current?.focus();
   };
 
   const handleRemoveItem = (indexToRemove: number) => {
     setItems(prev => prev.filter((_, index) => index !== indexToRemove));
   };
 
-  const handleStartProcess = () => {
+  const handleStartProcess = async () => {
     if ((hideOperationType || operationType) && items.length > 0) {
-      setStatus('running');
-      setStartTime(new Date());
+      try {
+        const itemIds = items.map(i => i.id).filter(id => id !== undefined) as string[];
+        
+        if (itemIds.length === 0) {
+            alert('Erro: Nenhum item válido para processar');
+            return;
+        }
+
+        const batchData = {
+            stationId,
+            machineId: machine.id,
+            workItemIds: itemIds,
+            // operatorId: null (opcional)
+            countdownSeconds: isCountdown ? countdownSeconds : undefined
+        };
+
+        const batch = await api.batch.start(batchData);
+        
+        setBatchId(batch.id);
+        setStatus('running');
+        setStartTime(new Date());
+        
+        // Persist operation type locally
+        if (operationType) {
+            localStorage.setItem(`batch_op_type_${batch.id}`, operationType);
+        }
+
+      } catch (error: any) {
+        alert(`Erro ao iniciar lote: ${error.message}`);
+      }
     }
   };
 
-  const handleFinishProcess = () => {
-    setStatus('finished');
+  const handleFinishProcess = async () => {
+    if (!batchId) return;
+
+    try {
+        await api.batch.finish(batchId, { 
+            operationType: operationType || undefined 
+        });
+        
+        setStatus('finished');
+        
+        // Cleanup local storage
+        localStorage.removeItem(`batch_op_type_${batchId}`);
+        
+    } catch (error: any) {
+        alert(`Erro ao finalizar lote: ${error.message}`);
+    }
   };
 
   const handleReset = () => {
@@ -134,15 +228,10 @@ function MachineControlCard({
     setStartTime(null);
     setItems([]);
     setOperationType(null);
-  };
-
-  const getElapsedTime = () => {
-    if (!startTime) return 0;
-    return Math.floor((Date.now() - startTime.getTime()) / 1000);
+    setBatchId(null);
   };
 
   // Render Helpers
-  const isSetup = status === 'setup';
   const isRunning = status === 'running';
   const isFinished = status === 'finished';
 
@@ -237,6 +326,13 @@ function MachineControlCard({
                  'text-[#555]'
                }`} />
             </form>
+            
+            {/* Error Message */}
+            {errorMessage && (
+                <div className="text-[#ff4444] text-xs px-1 animate-fade-in flex items-center gap-1">
+                    <AlertCircle className="w-3 h-3" /> {errorMessage}
+                </div>
+            )}
 
             {/* Items List */}
             <div className="flex-1 bg-[#1a1a1a] rounded-lg border border-[#3a3a3a] overflow-hidden flex flex-col">
@@ -419,6 +515,7 @@ export function MultiBatchStation({
           <MachineControlCard 
             key={machine.id} 
             machine={machine} 
+            stationId={stationId}
             hideOperationType={hideOperationType}
             hideSaasAlert={hideSaasAlert}
             isCountdown={isCountdown}

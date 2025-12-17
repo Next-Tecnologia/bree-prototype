@@ -8,7 +8,6 @@ export function TesteSecoStationV2() {
       stationId="teste-seco" 
       inputLabel="Capacitor"
       unitLabel="capacitores"
-      useScannerForSelection={true}
     />
   );
 }

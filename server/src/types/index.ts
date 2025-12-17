@@ -289,7 +289,7 @@ export interface StartSessionDTO {
  * DTO para registrar log de produção
  */
 export interface LogProductionDTO {
-  sessionId: string;
+  sessionId?: string;
   stationId: string;
   operatorId?: string;
   projectId?: string;
@@ -298,6 +298,17 @@ export interface LogProductionDTO {
   status?: ProductionStatus;
   itemCode?: string;
   notes?: string;
+}
+
+/**
+ * DTO para registrar montagem
+ */
+export interface AssembleDTO {
+  sessionId: string;
+  stationId: string;
+  projectId: string; // ID ou PI-Item
+  childItemCodes?: string[]; // Códigos escaneados (opcional, se vazio = FIFO)
+  quantity?: number; // Quantidade de montagens (padrão 1)
 }
 
 /**
@@ -332,7 +343,7 @@ export interface FinishSessionDTO {
  */
 export interface StartBatchDTO {
   stationId: string;
-  operatorId: string;
+  operatorId?: string;
   machineId?: string;
   workItemIds: string[];
   countdownSeconds?: number;
@@ -343,6 +354,7 @@ export interface StartBatchDTO {
  */
 export interface FinishBatchDTO {
   batchId: string;
+  operationType?: 'Secagem' | 'Impregnação';
 }
 
 /**
@@ -351,7 +363,7 @@ export interface FinishBatchDTO {
 export interface QualityTestDTO {
   workItemId: string;
   stationId: string;
-  operatorId: string;
+  operatorId?: string;
   result: QualityResult;
   failureType?: string;
   severity?: Severity;

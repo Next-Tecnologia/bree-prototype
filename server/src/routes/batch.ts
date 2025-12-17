@@ -52,7 +52,10 @@ router.post('/:id/finish', async (req: Request, res: Response) => {
       return;
     }
     
-    const finishData: FinishBatchDTO = { batchId: id };
+    const finishData: FinishBatchDTO = { 
+      batchId: id,
+      ...req.body 
+    };
     const batch = await batchService.finishBatch(finishData);
     
     res.json({
@@ -97,69 +100,6 @@ router.post('/:id/cancel', async (req: Request, res: Response) => {
     res.status(400).json({
       success: false,
       error: error.message || 'Erro ao cancelar lote'
-    });
-  }
-});
-
-/**
- * GET /api/batch/:id
- * Busca status de uma operação em lote
- */
-router.get('/:id', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    
-    if (!id) {
-      res.status(400).json({
-        success: false,
-        error: 'ID do lote é obrigatório'
-      });
-      return;
-    }
-    
-    const status = await batchService.getBatchStatus(id);
-    
-    res.json({
-      success: true,
-      data: status
-    });
-  } catch (error: any) {
-    console.error('Erro ao buscar status do lote:', error);
-    res.status(404).json({
-      success: false,
-      error: error.message || 'Erro ao buscar status do lote'
-    });
-  }
-});
-
-/**
- * GET /api/batch/:id/work-items
- * Busca work_items de uma operação em lote
- */
-router.get('/:id/work-items', async (req: Request, res: Response) => {
-  try {
-    const { id } = req.params;
-    
-    if (!id) {
-      res.status(400).json({
-        success: false,
-        error: 'ID do lote é obrigatório'
-      });
-      return;
-    }
-    
-    const workItems = await batchService.getBatchWorkItems(id);
-    
-    res.json({
-      success: true,
-      data: workItems,
-      count: workItems.length
-    });
-  } catch (error: any) {
-    console.error('Erro ao buscar work items do lote:', error);
-    res.status(404).json({
-      success: false,
-      error: error.message || 'Erro ao buscar work items do lote'
     });
   }
 });
@@ -223,6 +163,69 @@ router.get('/history', async (req: Request, res: Response) => {
     res.status(500).json({
       success: false,
       error: error.message || 'Erro ao buscar histórico'
+    });
+  }
+});
+
+/**
+ * GET /api/batch/:id
+ * Busca status de uma operação em lote
+ */
+router.get('/:id', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    
+    if (!id) {
+      res.status(400).json({
+        success: false,
+        error: 'ID do lote é obrigatório'
+      });
+      return;
+    }
+    
+    const status = await batchService.getBatchStatus(id);
+    
+    res.json({
+      success: true,
+      data: status
+    });
+  } catch (error: any) {
+    console.error('Erro ao buscar status do lote:', error);
+    res.status(404).json({
+      success: false,
+      error: error.message || 'Erro ao buscar status do lote'
+    });
+  }
+});
+
+/**
+ * GET /api/batch/:id/work-items
+ * Busca work_items de uma operação em lote
+ */
+router.get('/:id/work-items', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    
+    if (!id) {
+      res.status(400).json({
+        success: false,
+        error: 'ID do lote é obrigatório'
+      });
+      return;
+    }
+    
+    const workItems = await batchService.getBatchWorkItems(id);
+    
+    res.json({
+      success: true,
+      data: workItems,
+      count: workItems.length
+    });
+  } catch (error: any) {
+    console.error('Erro ao buscar work items do lote:', error);
+    res.status(404).json({
+      success: false,
+      error: error.message || 'Erro ao buscar work items do lote'
     });
   }
 });

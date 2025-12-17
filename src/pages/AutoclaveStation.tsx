@@ -1,34 +1,43 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { MultiBatchStation } from '../components/Station/MultiBatchStation';
 import { Machine } from '../types';
-
-const AUTOCLAVE_MACHINES: Machine[] = [
-  {
-    id: 'autoclave1',
-    name: 'Autoclave 1',
-    type: 'Autoclave',
-    status: 'available'
-  },
-  {
-    id: 'autoclave2',
-    name: 'Autoclave 2',
-    type: 'Autoclave',
-    status: 'available'
-  },
-  {
-    id: 'autoclave3',
-    name: 'Autoclave 3',
-    type: 'Autoclave',
-    status: 'available'
-  }
-];
+import { api } from '../services/api';
 
 export function AutoclaveStationV2() {
+  const [machines, setMachines] = useState<Machine[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const fetchMachines = async () => {
+      try {
+        const data = await api.machines.getByStation('autoclave');
+        setMachines(data);
+      } catch (error) {
+        console.error('Erro ao buscar máquinas da autoclave:', error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchMachines();
+  }, []);
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#1a1a1a] flex items-center justify-center text-white">
+        Carregando...
+      </div>
+    );
+  }
+
   return (
     <MultiBatchStation
       title="Autoclave"
       stationId="autoclave"
-      machines={AUTOCLAVE_MACHINES}
+      machines={machines}
+      hideSaasAlert={true}
+      isCountdown={true}
+      countdownSeconds={7200} // 2 horas
     />
   );
 }

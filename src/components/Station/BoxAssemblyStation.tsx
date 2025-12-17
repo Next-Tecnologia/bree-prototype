@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { ScanLine, CheckCircle, Package, ArrowLeft } from 'lucide-react';
+import { ScanLine, CheckCircle, Package, ArrowLeft, AlertTriangle } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
-import { MOCK_PROJECTS } from '../../data/stations';
+import { api } from '../../services/api';
 
 interface BoxAssemblyStationProps {
   title?: string;
@@ -13,7 +13,7 @@ interface BoxAssemblyStationProps {
 export function BoxAssemblyStation({ 
   title = "Montagem na Caixa", 
   subtitle = "Registro de montagem final",
-  stationId,
+  stationId = "montagem-caixa",
   itemLabel = "Núcleo"
 }: BoxAssemblyStationProps) {
   const navigate = useNavigate();
@@ -21,52 +21,137 @@ export function BoxAssemblyStation({
   
   const [scannerInput, setScannerInput] = useState('');
   const [todayCount, setTodayCount] = useState(0);
+  const [queueCount, setQueueCount] = useState(0);
   const [lastScanned, setLastScanned] = useState<string | null>(null);
   const [recentScans, setRecentScans] = useState<string[]>([]);
   const [feedbackStatus, setFeedbackStatus] = useState<'idle' | 'success' | 'error'>('idle');
   const [feedbackMessage, setFeedbackMessage] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
 
   // Auto-focus on mount
   useEffect(() => {
     setTimeout(() => inputRef.current?.focus(), 100);
   }, []);
 
-  // Calculate queue (mock: nucleos with components welded)
-  const queueCount = 87; // Mock value - in real app, calculate from database
+  // Fetch initial data
+  const fetchData = async () => {
+    try {
+      // 1. Fetch Queue Count
+      const queueData = await api.stations.getQueue(stationId);
+      if (Array.isArray(queueData)) {
+        setQueueCount(queueData.length);
+      }
 
-  const handleScan = (e: React.FormEvent) => {
+      // 2. Fetch Today's Count & History
+      const startOfDay = new Date();
+      startOfDay.setHours(0, 0, 0, 0);
+      
+      const history = await api.production.getHistory({
+        stationId,
+        startDate: startOfDay.toISOString(),
+        limit: 50
+      });
+      
+      if (Array.isArray(history)) {
+        // Filtrar apenas FINISH OK
+        const validProduction = history.filter((log: any) => 
+          log.action === 'FINISH' && log.status === 'OK'
+        );
+        
+        // Calcular total do dia
+        const totalToday = validProduction.reduce((sum: number, log: any) => sum + (log.quantity || 1), 0);
+        setTodayCount(totalToday);
+
+        // Pegar últimos scans (baseado no itemCode ou workItem.item_code)
+        const recent = validProduction
+          .slice(0, 10)
+          .map((log: any) => log.work_items?.item_code || log.itemCode || 'Desconhecido');
+        
+        setRecentScans(recent);
+        
+        if (recent.length > 0) {
+          setLastScanned(recent[0]);
+        }
+      }
+    } catch (error) {
+      console.error('Erro ao buscar dados:', error);
+    }
+  };
+
+  // Carregar dados iniciais e configurar polling
+  useEffect(() => {
+    fetchData();
+    const interval = setInterval(fetchData, 30000); // 30s polling
+    return () => clearInterval(interval);
+  }, [stationId]);
+
+  const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isLoading) return;
     
     const code = scannerInput.trim();
     if (!code) return;
 
-    // Mock validation - aceita qualquer código
-    const isValid = true;
+    setIsLoading(true);
 
-    if (isValid) {
-      // Success - register box assembly
+    try {
+      // 1. Parse Project ID from Code (Format: 12345-01/005)
+      const match = code.match(/^(\d+-\d+)\//);
+      const projectId = match ? match[1] : null;
+
+      if (!projectId) {
+        throw new Error('Formato de código inválido. Esperado: PI-ITEM/SEQ');
+      }
+
+      // 2. Validate Item
+      const validation = await api.production.validateItem(code, projectId, stationId);
+      
+      if (!validation.isValid) {
+        throw new Error(validation.message || 'Item inválido');
+      }
+
+      // 3. Log Production (Directly, no session required)
+      await api.production.logProduction({
+        stationId,
+        projectId,
+        itemCode: code,
+        action: 'FINISH',
+        quantity: 1,
+        status: 'OK'
+        // sessionId omitido propositalmente (opcional no backend)
+      });
+
+      // Success
       setLastScanned(code);
       setTodayCount(prev => prev + 1);
-      setRecentScans(prev => [code, ...prev.slice(0, 9)]); // Keep last 10
+      setRecentScans(prev => [code, ...prev.slice(0, 9)]);
       setFeedbackStatus('success');
       setFeedbackMessage(`${itemLabel} registrado com sucesso!`);
       setScannerInput('');
       
+      // Update data immediately
+      fetchData();
+
       // Reset feedback after 2s
       setTimeout(() => {
         setFeedbackStatus('idle');
         setFeedbackMessage('');
       }, 2000);
-    } else {
-      // Error
+
+    } catch (error: any) {
+      console.error('Erro no scan:', error);
       setFeedbackStatus('error');
-      setFeedbackMessage('Código inválido!');
+      setFeedbackMessage(error.message || 'Erro ao registrar montagem');
       
       setTimeout(() => {
         setFeedbackStatus('idle');
         setFeedbackMessage('');
         setScannerInput('');
+        inputRef.current?.focus();
       }, 3000);
+    } finally {
+      setIsLoading(false);
+      inputRef.current?.focus();
     }
   };
 
@@ -114,7 +199,7 @@ export function BoxAssemblyStation({
                 
                 {/* Last Scanned */}
                 {lastScanned ? (
-                  <div className="mb-6 bg-[#00ff88]/10 border-2 border-[#00ff88]/30 rounded-xl p-4">
+                  <div className="mb-6 bg-[#00ff88]/10 border-2 border-[#00ff88]/30 rounded-xl p-4 animate-fade-in">
                     <div className="text-[#a0a0a0] text-xs uppercase tracking-wider mb-1">
                       Último Registrado
                     </div>
@@ -132,7 +217,7 @@ export function BoxAssemblyStation({
                 {/* Scanner Input */}
                 <div className="flex-1 flex flex-col justify-center">
                   <div className="bg-[#1a1a1a] p-8 rounded-xl border-2 border-dashed border-[#3a3a3a] text-center mb-6">
-                    <ScanLine className="w-24 h-24 mx-auto mb-4 text-[#00ff88] animate-pulse" />
+                    <ScanLine className={`w-24 h-24 mx-auto mb-4 text-[#00ff88] ${isLoading ? 'animate-spin' : 'animate-pulse'}`} />
                     <p className="text-white text-lg mb-2">Escaneie o código do {itemLabel.toLowerCase()}</p>
                     <p className="text-[#a0a0a0] text-sm">Formato: 12345-01/005</p>
                   </div>
@@ -140,7 +225,7 @@ export function BoxAssemblyStation({
                   <form onSubmit={handleScan} className="space-y-4">
                     <div className="relative group">
                       <div className="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
-                        <ScanLine className="h-6 w-6 text-[#00ff88] animate-pulse" />
+                        <ScanLine className={`h-6 w-6 text-[#00ff88] ${isLoading ? 'animate-spin' : ''}`} />
                       </div>
                       <input 
                         ref={inputRef}
@@ -150,6 +235,7 @@ export function BoxAssemblyStation({
                         placeholder={`Escanear código do ${itemLabel.toLowerCase()}...`}
                         className="w-full bg-[#1a1a1a] border-2 border-[#3a3a3a] rounded-xl py-4 pl-14 pr-4 text-white text-2xl font-mono placeholder-gray-600 focus:outline-none focus:border-[#00ff88] focus:ring-2 focus:ring-[#00ff88] transition-all text-center"
                         autoFocus
+                        disabled={isLoading}
                       />
                     </div>
 
@@ -162,7 +248,7 @@ export function BoxAssemblyStation({
                     )}
                     {feedbackStatus === 'error' && (
                       <div className="bg-[#ff4444]/10 border border-[#ff4444]/30 p-4 rounded-lg flex items-center gap-3 text-[#ff4444] animate-fade-in">
-                        <ScanLine className="w-6 h-6 flex-shrink-0" />
+                        <AlertTriangle className="w-6 h-6 flex-shrink-0" />
                         <span className="font-medium">{feedbackMessage}</span>
                       </div>
                     )}
@@ -210,7 +296,7 @@ export function BoxAssemblyStation({
                     <div className="h-full flex items-center justify-center text-[#a0a0a0] opacity-30">
                       <div className="text-center">
                         <Package className="w-12 h-12 mx-auto mb-2" />
-                        <p className="text-sm">Nenhum registro ainda</p>
+                        <p className="text-sm">Nenhum registro hoje</p>
                       </div>
                     </div>
                   )}

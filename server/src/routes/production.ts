@@ -12,6 +12,7 @@ import * as productionService from '../services/productionService.js';
 import {
   StartSessionDTO,
   LogProductionDTO,
+  AssembleDTO,
   PauseOperationDTO,
   ResumeOperationDTO,
   FinishSessionDTO
@@ -62,10 +63,10 @@ router.post('/log', async (req: Request, res: Response) => {
     const data: LogProductionDTO = req.body;
     
     // Validação básica
-    if (!data.sessionId || !data.stationId || !data.action) {
+    if (!data.stationId || !data.action) {
       return res.status(400).json({
         success: false,
-        error: 'Campos obrigatórios: sessionId, stationId, action'
+        error: 'Campos obrigatórios: stationId, action'
       });
     }
     
@@ -188,6 +189,40 @@ router.post('/finish-session', async (req: Request, res: Response) => {
 });
 
 /**
+ * POST /api/production/assemble
+ * Registra uma operação de montagem
+ */
+router.post('/assemble', async (req: Request, res: Response) => {
+  try {
+    const data: AssembleDTO = req.body;
+    
+    // Validação básica
+    if (!data.sessionId || !data.stationId || !data.projectId) {
+      return res.status(400).json({
+        success: false,
+        error: 'Campos obrigatórios: sessionId, stationId, projectId'
+      });
+    }
+    
+    const result = await productionService.registerAssembly(data);
+    
+    res.json({
+      success: true,
+      data: result,
+      message: 'Montagem registrada com sucesso'
+    });
+    return;
+  } catch (error: any) {
+    console.error('Erro ao registrar montagem:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Erro ao registrar montagem'
+    });
+    return;
+  }
+});
+
+/**
  * GET /api/production/active-sessions/:operatorId
  * Busca sessões ativas de um operador
  */
@@ -256,6 +291,50 @@ router.post('/heartbeat', async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/production/next-serial/:projectId
+ * Busca o próximo número de série que será gerado
+ * 
+ * Params:
+ * - projectId: string (formato: PI-ITEM, ex: 55123-01)
+ */
+router.get('/next-serial/:projectId', async (req: Request, res: Response) => {
+  try {
+    const { projectId } = req.params;
+    
+    if (!projectId) {
+      return res.status(400).json({
+        success: false,
+        error: 'projectId é obrigatório'
+      });
+    }
+    
+    // Buscar última sequência
+    const prefix = projectId;
+    const lastSeq = await productionService.getLastSequence(projectId, prefix);
+    const nextSeq = lastSeq + 1;
+    const nextSerial = `${prefix}/${String(nextSeq).padStart(4, '0')}`;
+    
+    res.json({
+      success: true,
+      data: {
+        projectId,
+        lastSequence: lastSeq,
+        nextSequence: nextSeq,
+        nextSerial
+      }
+    });
+    return;
+  } catch (error: any) {
+    console.error('Erro ao buscar próximo serial:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Erro ao buscar próximo serial'
+    });
+    return;
+  }
+});
+
+/**
  * GET /api/production/history
  * Busca histórico de produção com filtros
  * 
@@ -291,6 +370,47 @@ router.get('/history', async (req: Request, res: Response) => {
       success: false,
       error: error.message || 'Erro ao buscar histórico'
     });
+  }
+});
+
+/**
+ * GET /api/production/validate-item/:itemCode/:projectId
+ * Valida se um item pertence ao projeto e está na estação correta
+ * 
+ * Params:
+ * - itemCode: string (código do item a validar)
+ * - projectId: string (formato: PI-ITEM, ex: 99999-01)
+ */
+router.get('/validate-item/:itemCode/:projectId', async (req: Request, res: Response) => {
+  try {
+    const { itemCode, projectId } = req.params;
+    const { stationId } = req.query;
+    
+    if (!itemCode || !projectId) {
+      return res.status(400).json({
+        success: false,
+        error: 'itemCode e projectId são obrigatórios'
+      });
+    }
+    
+    const result = await productionService.validateItemForProject(
+      itemCode, 
+      projectId,
+      stationId as string
+    );
+    
+    res.json({
+      success: true,
+      data: result
+    });
+    return;
+  } catch (error: any) {
+    console.error('Erro ao validar item:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Erro ao validar item'
+    });
+    return;
   }
 });
 

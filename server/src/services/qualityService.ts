@@ -22,8 +22,8 @@ import {
  */
 export async function registerTest(data: QualityTestDTO): Promise<QualityRecord> {
   // Validações
-  if (!data.workItemId || !data.stationId || !data.operatorId) {
-    throw new Error('Work Item, Estação e Operador são obrigatórios');
+  if (!data.workItemId || !data.stationId) {
+    throw new Error('Work Item e Estação são obrigatórios');
   }
 
   if (!data.result) {

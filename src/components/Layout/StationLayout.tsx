@@ -244,7 +244,7 @@ export function StationLayout({
     }
 
     // Success - load project and item
-    logic.handleScanItem(code, project, sequence);
+    logic.handleScanItem(code, project, sequence, stationId);  // ✅ Passar stationId
     setScannerInput('');
     setScannerError(null);
   };

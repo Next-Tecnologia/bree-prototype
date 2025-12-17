@@ -12,6 +12,7 @@ import { v4 as uuidv4 } from 'uuid';
 import {
   StartSessionDTO,
   LogProductionDTO,
+  AssembleDTO,
   PauseOperationDTO,
   ResumeOperationDTO,
   FinishSessionDTO,
@@ -56,20 +57,26 @@ export async function startSession(data: StartSessionDTO): Promise<SessionRespon
     // Extrair piNumber e item do formato "12345-01"
     const [piNumber, item] = data.projectId.split('-');
     
-    if (piNumber && item) {
-      const { data: project, error: projectError } = await supabase
-        .from('projects')
-        .select('id')
-        .eq('pi_number', piNumber)
-        .eq('item', item)
-        .single();
-      
-      if (!projectError && project) {
-        projectUuid = project.id;
-      } else {
-        console.warn(`⚠️ Projeto ${data.projectId} não encontrado no banco`);
-      }
+    if (!piNumber || !item) {
+      throw new Error(`Formato inválido de projectId: ${data.projectId}. Formato esperado: PI_NUMBER-ITEM (ex: 99999-01)`);
     }
+    
+    console.log(`🔍 Buscando projeto ${piNumber}-${item} no banco de dados...`);
+    
+    const { data: project, error: projectError } = await supabase
+      .from('projects')
+      .select('id, pi_number, item, model')
+      .eq('pi_number', piNumber)
+      .eq('item', item)
+      .single();
+    
+    if (projectError || !project) {
+      console.error(`❌ Projeto ${data.projectId} não encontrado:`, projectError);
+      throw new Error(`Projeto ${data.projectId} não encontrado no banco de dados. Por favor, verifique se o projeto foi cadastrado corretamente.`);
+    }
+    
+    projectUuid = project.id;
+    console.log(`✅ Projeto encontrado: ${project.pi_number}-${project.item} (${project.model})`);
   }
   
   // ✅ NOVO: Criar registro na tabela production_sessions
@@ -222,6 +229,7 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
         .eq('work_item_id', workItemId)
         .eq('station_id', data.stationId)
         .eq('action', 'FINISH')
+        .eq('status', 'OK') // ✅ Permitir reteste se foi reprovado (NOK)
         .gte('quantity', 0) // Apenas apontamentos positivos (ignora descontos/scraps)
         .limit(1)
         .single();
@@ -325,6 +333,167 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
     ...log,
     itemCode: data.itemCode
   } as unknown as ProductionLog;
+}
+
+/**
+ * Busca múltiplos itens mais antigos na fila de uma estação (FIFO)
+ */
+async function getOldestItemsInQueue(
+  stationId: string,
+  projectId: string,
+  limit: number
+): Promise<{ id: string; item_code: string }[]> {
+  try {
+    const { data, error } = await supabase
+      .from('work_items')
+      .select('id, item_code')
+      .eq('current_station_id', stationId)
+      .eq('project_id', projectId)
+      .eq('status', 'in-progress')
+      .order('created_at', { ascending: true })
+      .limit(limit);
+    
+    if (error) return [];
+    return data || [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Registra uma operação de montagem
+ */
+export async function registerAssembly(data: AssembleDTO): Promise<ProductionLog> {
+  const quantity = data.quantity || 1;
+  const childItemCodes = data.childItemCodes || [];
+  
+  // 1. Resolver Projeto
+  let projectUuid: string | null = null;
+  
+  if (data.projectId) {
+    const parts = data.projectId.split('-');
+    const piNumber = parts[0];
+    const item = parts[1];
+    
+    if (piNumber && item) {
+      const { data: project } = await supabase
+        .from('projects')
+        .select('id, coils_per_capacitor')
+        .eq('pi_number', piNumber)
+        .eq('item', item)
+        .single();
+      
+      if (project) {
+        projectUuid = project.id;
+        // Calcular quantidade necessária de filhos
+        const itemsPerCore = project.coils_per_capacitor || 6;
+        const totalItemsNeeded = itemsPerCore * quantity;
+        
+        // 2. Resolver Filhos (FIFO se necessário)
+        let childItemsToConsume: { id: string; item_code: string }[] = [];
+        
+        if (childItemCodes.length > 0) {
+            // Validar itens fornecidos
+            const { data: items } = await supabase
+                .from('work_items')
+                .select('id, item_code')
+                .in('item_code', childItemCodes)
+                .eq('project_id', project.id);
+            
+            if (items) childItemsToConsume = items;
+        } else {
+            // FIFO
+            childItemsToConsume = await getOldestItemsInQueue(data.stationId, project.id, totalItemsNeeded);
+        }
+        
+        if (childItemsToConsume.length < totalItemsNeeded) {
+             throw new Error(`Quantidade insuficiente de bobinas. Necessário: ${totalItemsNeeded}, Disponível: ${childItemsToConsume.length}`);
+        }
+
+        // 3. Consumir Filhos
+        const childIds = childItemsToConsume.map(i => i.id);
+        
+        // Marcar filhos como completed (consumidos)
+        await supabase
+            .from('work_items')
+            .update({ 
+                status: 'completed',
+                updated_at: new Date().toISOString()
+            })
+            .in('id', childIds);
+            
+        // 4. Criar Núcleo(s)
+        const prefix = `${data.projectId}`;
+        const lastSeq = await getLastSequence(data.projectId, prefix);
+        let nextSeq = lastSeq + 1;
+        
+        let lastLog: any = null;
+        
+        for (let i = 0; i < quantity; i++) {
+            const newItemCode = `${prefix}/${String(nextSeq).padStart(4, '0')}`;  // ✅ Usar / ao invés de -
+            nextSeq++;
+            
+            // Criar work_item do Núcleo
+            const { data: newItem } = await supabase
+                .from('work_items')
+                .insert({
+                    item_code: newItemCode,
+                    project_id: projectUuid,
+                    current_station_id: data.stationId,
+                    status: 'in-progress'
+                })
+                .select()
+                .single();
+                
+            if (newItem) {
+                // Criar relacionamentos
+                const myChildren = childItemsToConsume.slice(i * itemsPerCore, (i + 1) * itemsPerCore);
+                
+                const relations = myChildren.map(child => ({
+                    parent_item_id: newItem.id,
+                    child_item_id: child.id
+                }));
+                
+                if (relations.length > 0) {
+                     await supabase.from('assembly_components').insert(relations);
+                }
+                
+                // Log de Produção FINISH para o Núcleo
+                 const { data: log } = await supabase
+                    .from('production_logs')
+                    .insert({
+                    session_id: data.sessionId,
+                    station_id: data.stationId,
+                    project_id: projectUuid,
+                    work_item_id: newItem.id,
+                    action: 'FINISH',
+                    quantity: 1,
+                    status: 'OK',
+                    timestamp: new Date().toISOString()
+                    })
+                    .select()
+                    .single();
+                    
+                 lastLog = log;
+                 
+                 // Mover para próxima estação
+                 const projectData = await materialFlowService.getWorkItemProject(newItem.id);
+                 if (projectData) {
+                    await materialFlowService.moveToNextStation(newItem.id, data.stationId, projectData);
+                 }
+            }
+        }
+        
+        return {
+            ...lastLog,
+            itemCode: `${prefix}/${String(nextSeq - 1).padStart(4, '0')}`  // ✅ Usar / ao invés de -
+        } as unknown as ProductionLog;
+
+      }
+    }
+  }
+  
+  throw new Error('Projeto não encontrado ou dados inválidos');
 }
 
 /**
@@ -749,4 +918,112 @@ export async function getProductionHistory(filters: {
   }
   
   return data;
+}
+
+/**
+ * Valida se um item pertence ao projeto especificado
+ * Busca no banco de dados e verifica a existência e projeto
+ * 
+ * @param itemCode - Código do item a validar
+ * @param projectId - ID do projeto no formato "piNumber-item"
+ * @returns Objeto com validação e dados do item
+ */
+export async function validateItemForProject(itemCode: string, projectId: string, stationId?: string) {
+  try {
+    // 1. Buscar UUID do projeto
+    const [piNumber, item] = projectId.split('-');
+    
+    if (!piNumber || !item) {
+      return {
+        isValid: false,
+        message: 'Formato de projeto inválido'
+      };
+    }
+    
+    const { data: project, error: projectError } = await supabase
+      .from('projects')
+      .select('id, pi_number, item')
+      .eq('pi_number', piNumber)
+      .eq('item', item)
+      .single();
+    
+    if (projectError || !project) {
+      return {
+        isValid: false,
+        message: 'Projeto não encontrado'
+      };
+    }
+    
+    // 2. Buscar work_item pelo código
+    const { data: workItem, error: itemError } = await supabase
+      .from('work_items')
+      .select('id, item_code, project_id, current_station_id, status')
+      .eq('item_code', itemCode)
+      .single();
+    
+    if (itemError || !workItem) {
+      return {
+        isValid: false,
+        message: 'Item não encontrado no banco de dados'
+      };
+    }
+    
+    // 3. Verificar se pertence ao projeto
+    if (workItem.project_id !== project.id) {
+      return {
+        isValid: false,
+        message: `Item pertence a outro projeto`
+      };
+    }
+
+    // 4. Se stationId fornecido, validar estação atual e verificar duplicidade
+    if (stationId) {
+      // Verificar se o item está na estação correta
+      if (workItem.current_station_id !== stationId) {
+        // Buscar nome da estação atual para mensagem amigável
+        const { data: currentStation } = await supabase
+          .from('stations')
+          .select('name')
+          .eq('id', workItem.current_station_id)
+          .single();
+          
+        const currentStationName = currentStation?.name || workItem.current_station_id;
+        
+        return {
+          isValid: false,
+          message: `Item incorreto para este posto.\n\nLocal atual: ${currentStationName}`
+        };
+      }
+
+      const { data: existingLog } = await supabase
+        .from('production_logs')
+        .select('id')
+        .eq('work_item_id', workItem.id)
+        .eq('station_id', stationId)
+        .eq('action', 'FINISH')
+        .eq('status', 'OK') // Apenas se aprovado anteriormente
+        .limit(1)
+        .single();
+      
+      if (existingLog) {
+        return {
+          isValid: false,
+          message: `Este item já foi processado nesta estação`
+        };
+      }
+    }
+    
+    // 5. Validação bem-sucedida
+    return {
+      isValid: true,
+      message: 'Item válido',
+      item: workItem
+    };
+  } catch (error: any) {
+    console.error('Erro ao validar item:', error);
+    return {
+      isValid: false,
+      message: 'Erro ao validar item: ' + error.message
+    };
+  }
 }

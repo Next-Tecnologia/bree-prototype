@@ -23,8 +23,8 @@ import * as materialFlowService from './materialFlowService.js';
  */
 export async function startBatch(data: StartBatchDTO): Promise<BatchOperation> {
   // Validações
-  if (!data.stationId || !data.operatorId) {
-    throw new Error('Estação e Operador são obrigatórios');
+  if (!data.stationId) {
+    throw new Error('Estação é obrigatória');
   }
 
   if (!data.workItemIds || data.workItemIds.length === 0) {
@@ -83,7 +83,7 @@ export async function startBatch(data: StartBatchDTO): Promise<BatchOperation> {
     .from('batch_operations')
     .insert({
       station_id: data.stationId,
-      operator_id: data.operatorId,
+      operator_id: data.operatorId || null, // Permitir operador nulo
       machine_id: data.machineId,
       start_time: new Date().toISOString(),
       countdown_duration_seconds: countdownSeconds,
@@ -179,7 +179,13 @@ export async function finishBatch(data: FinishBatchDTO): Promise<BatchOperation>
     try {
       // Buscar dados do projeto do primeiro work_item (todos devem ser do mesmo projeto)
       const firstItemId = batch.work_item_ids[0];
-      const projectData = await materialFlowService.getWorkItemProject(firstItemId);
+      const dbProjectData = await materialFlowService.getWorkItemProject(firstItemId);
+      
+      // Injetar dados de operação (se fornecidos) para controle de fluxo condicional
+      const projectData = {
+        ...dbProjectData,
+        requires_drying: data.operationType === 'Secagem' // Sobrescreve/Define requires_drying baseado na operação
+      };
       
       if (projectData) {
         const nextStation = await materialFlowService.moveBatchToNextStation(

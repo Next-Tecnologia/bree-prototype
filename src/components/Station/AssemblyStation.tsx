@@ -7,6 +7,7 @@ import { RhythmMonitor } from '../RhythmMonitor';
 import { ProjectMonitor } from '../ProjectMonitor';
 import { MOCK_PROJECTS } from '../../data/stations';
 import { Project } from '../../types';
+import { api } from '../../services/api';
 
 interface AssemblyStationProps {
   title: string;
@@ -16,22 +17,55 @@ interface AssemblyStationProps {
   itemsPerContainer: (p: Project) => number;
   availableItemsCount?: (p: Project) => number;
   projectFilter?: (p: Project) => boolean;
+  projects?: Project[];
+  onAssemblyComplete?: () => void; // ✅ Callback para atualizar fila após montagem
 }
 
-export function AssemblyStation({ title, stationId, itemLabel, containerLabel, itemsPerContainer, availableItemsCount, projectFilter }: AssemblyStationProps) {
+export function AssemblyStation({ title, stationId, itemLabel, containerLabel, itemsPerContainer, availableItemsCount, projectFilter, projects, onAssemblyComplete }: AssemblyStationProps) {
   const logic = useStationLogic();
   const inputRef = useRef<HTMLInputElement>(null);
   
   const [processedCount, setProcessedCount] = useState(0);
   const [isAssembling, setIsAssembling] = useState(false);
-  const [currentSequence, setCurrentSequence] = useState(1);
+  const [currentSerialNumber, setCurrentSerialNumber] = useState<string | null>(null);
   
   const [itemInput, setItemInput] = useState('');
   const [scannedItems, setScannedItems] = useState<string[]>([]);
   const [verificationError, setVerificationError] = useState<string | null>(null);
+  const [realProducedCount, setRealProducedCount] = useState(0);
 
   // Filter projects
-  const projectsToDisplay = projectFilter ? MOCK_PROJECTS.filter(projectFilter) : MOCK_PROJECTS.filter(p => p.status === 'in-progress');
+  const projectsToDisplay = projects || (projectFilter ? MOCK_PROJECTS.filter(projectFilter) : MOCK_PROJECTS.filter(p => p.status === 'in-progress'));
+
+  // Buscar produção real da sessão atual do BD
+  useEffect(() => {
+    const fetchRealProduction = async () => {
+      if (logic.selectedProject) {
+        try {
+          const history = await api.production.getHistory({
+            stationId: stationId,
+            projectId: `${logic.selectedProject.piNumber}-${logic.selectedProject.item}`,
+            limit: 1000
+          });
+          
+          // Contar apenas registros de FINISH com quantidade positiva desta sessão
+          const produced = history.filter((log: any) => 
+            log.action === 'FINISH' && 
+            log.quantity > 0 &&
+            (!logic.sessionId || log.session_id === logic.sessionId)
+          ).reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
+          
+          setRealProducedCount(produced);
+        } catch (error) {
+          console.error('Erro ao buscar produção real:', error);
+        }
+      }
+    };
+
+    fetchRealProduction();
+    const interval = setInterval(fetchRealProduction, 10000); // Atualizar a cada 10s
+    return () => clearInterval(interval);
+  }, [logic.sessionId, logic.selectedProject, stationId]);
 
   // Focus
   useEffect(() => {
@@ -45,29 +79,45 @@ export function AssemblyStation({ title, stationId, itemLabel, containerLabel, i
     setProcessedCount(0);
     setIsAssembling(false);
     setScannedItems([]);
-    setCurrentSequence(1);
+    setCurrentSerialNumber(null);
     logic.stopTimer();
   }, [logic.selectedProject]);
 
   const itemsNeeded = logic.selectedProject ? itemsPerContainer(logic.selectedProject) : 0;
 
-  const handleScan = (e: React.FormEvent) => {
+  const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (logic.isPaused) return;
 
     if (itemInput.trim()) {
       const code = itemInput.trim();
-      // Validation: Mock check project
-      if (!code.includes(logic.selectedProject?.piNumber || '')) {
-         setVerificationError(`Item não pertence a este projeto!`);
-         setTimeout(() => { setVerificationError(null); setItemInput(''); }, 2000);
-         return;
+      
+      // ✅ Validação robusta via backend
+      if (logic.selectedProject) {
+        try {
+          const projectId = `${logic.selectedProject.piNumber}-${logic.selectedProject.item}`;
+          const validation = await api.production.validateItem(code, projectId);
+          
+          if (!validation.isValid) {
+            setVerificationError(validation.message);
+            setTimeout(() => { setVerificationError(null); setItemInput(''); }, 2000);
+            return;
+          }
+        } catch (error: any) {
+          setVerificationError('Erro ao validar item');
+          setTimeout(() => { setVerificationError(null); setItemInput(''); }, 2000);
+          return;
+        }
       }
+      
+      // Validação de duplicados
       if (scannedItems.includes(code)) {
          setVerificationError(`Item já escaneado!`);
          setTimeout(() => { setVerificationError(null); setItemInput(''); }, 2000);
          return;
       }
+      
+      // Validação de limite
       if (itemsNeeded > 0 && scannedItems.length >= itemsNeeded) {
          setVerificationError(`${containerLabel} completo! Inicie a montagem.`);
          setTimeout(() => { setVerificationError(null); setItemInput(''); }, 2000);
@@ -83,25 +133,69 @@ export function AssemblyStation({ title, stationId, itemLabel, containerLabel, i
     setScannedItems(prev => prev.filter(i => i !== code));
   };
 
-  const handleStart = () => {
+  const handleStart = async () => {
     if (logic.isPaused) return;
+    
+    // Buscar próximo número de série do BD
+    if (logic.selectedProject) {
+      try {
+        const projectId = `${logic.selectedProject.piNumber}-${logic.selectedProject.item}`;
+        const response = await api.production.getNextSerial(projectId);
+        setCurrentSerialNumber(response.nextSerial);
+      } catch (error) {
+        console.error('Erro ao buscar próximo número de série:', error);
+      }
+    }
+    
     setIsAssembling(true);
     logic.resetTimer();
   };
 
-  const handleFinish = () => {
-    setIsAssembling(false);
-    setProcessedCount(prev => prev + 1);
-    setScannedItems([]);
-    setCurrentSequence(prev => prev + 1);
-    logic.stopTimer();
+  const handleFinish = async () => {
+    if (!logic.selectedProject || !logic.sessionId) {
+      console.warn('Sessão ou projeto não definidos');
+      setIsAssembling(false);
+      logic.stopTimer();
+      return;
+    }
+
+    try {
+      await api.production.assemble({
+        sessionId: logic.sessionId,
+        stationId: stationId,
+        projectId: `${logic.selectedProject.piNumber}-${logic.selectedProject.item}`,
+        childItemCodes: scannedItems,
+        quantity: 1
+      });
+
+      setIsAssembling(false);
+      setProcessedCount(prev => prev + 1);
+      setScannedItems([]);
+      setCurrentSerialNumber(null);
+      logic.stopTimer();
+      
+      // ✅ Chamar callback para atualizar fila imediatamente
+      if (onAssemblyComplete) {
+        console.log('🔄 Chamando callback para atualizar fila...');
+        onAssemblyComplete();
+      }
+    } catch (error) {
+      console.error('Erro ao registrar montagem:', error);
+      alert('Erro ao registrar montagem. Verifique o console.');
+    }
   };
 
   // Metrics
   const totalSeconds = logic.getElapsedSeconds();
-  const currentRate = 0; 
-  const targetRate = 4;
+  // Calcular taxa real: núcleos produzidos por hora
+  const currentRate = totalSeconds > 0 ? (realProducedCount / totalSeconds) * 3600 : 0;
+  const targetRate = 4; // 4 núcleos por hora como meta
   const availableToAssemble = logic.selectedProject && availableItemsCount ? availableItemsCount(logic.selectedProject) : 0;
+  
+  // Calcular total de núcleos esperados
+  const totalNucleos = logic.selectedProject ? Math.floor(logic.selectedProject.totalCoils / itemsNeeded) : 0;
+  // Calcular percentual da barra de progresso para bobinas disponíveis
+  const availablePercentage = totalNucleos > 0 ? Math.min((availableToAssemble / totalNucleos) * 100, 100) : 0;
 
   const Metrics = (
     <>
@@ -112,8 +206,8 @@ export function AssemblyStation({ title, stationId, itemLabel, containerLabel, i
          <ProjectMonitor 
             label={`Produção (${containerLabel})`}
             type="coils"
-            completed={processedCount} 
-            total={logic.selectedProject ? Math.floor(logic.selectedProject.totalCoils / itemsNeeded) : 0} 
+            completed={realProducedCount} 
+            total={totalNucleos} 
          />
       </div>
       <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
@@ -125,7 +219,7 @@ export function AssemblyStation({ title, stationId, itemLabel, containerLabel, i
                     <span className="text-[#555] text-sm">{containerLabel}s</span>
                 </div>
                 <div className="h-2 bg-[#2a2a2a] rounded-full overflow-hidden">
-                    <div className="h-full bg-[#ffd700]" style={{ width: '50%' }}></div>
+                    <div className="h-full bg-[#ffd700]" style={{ width: `${availablePercentage}%` }}></div>
                 </div>
              </div>
          )}
@@ -157,12 +251,12 @@ export function AssemblyStation({ title, stationId, itemLabel, containerLabel, i
                </div>
 
                {/* Sequence Display */}
-               {isAssembling && (
+               {isAssembling && currentSerialNumber && (
                   <div className="mb-6 bg-[#0066ff]/10 border-2 border-[#0066ff]/30 rounded-xl p-4 text-center animate-fade-in">
                      <div className="text-[#a0a0a0] text-xs uppercase tracking-wider mb-1">Montando Agora</div>
-                     <div className="text-4xl font-bold text-[#0066ff] font-mono flex items-center justify-center gap-2">
+                     <div className="text-3xl font-bold text-[#0066ff] font-mono flex items-center justify-center gap-2">
                         <Hash className="w-8 h-8" />
-                        {containerLabel} {String(currentSequence).padStart(3, '0')}
+                        {currentSerialNumber}
                      </div>
                   </div>
                )}
@@ -170,15 +264,22 @@ export function AssemblyStation({ title, stationId, itemLabel, containerLabel, i
                {/* Main Button */}
                <div className="flex-1 flex items-center justify-center">
                   {!isAssembling ? (
-                     <button 
-                        onClick={handleStart}
-                        disabled={logic.isPaused}
-                        className={`w-full py-8 rounded-2xl font-bold text-3xl flex items-center justify-center gap-4 transition-all active:scale-95 shadow-xl ${
-                           logic.isPaused ? 'bg-[#333] text-[#555] cursor-not-allowed' : 'bg-[#00ff88] text-[#1a1a1a] hover:bg-[#00dd77] hover:shadow-[0_0_40px_rgba(0,255,136,0.4)]'
-                        }`}
-                     >
-                        <Play className="w-10 h-10" /> INICIAR MONTAGEM
-                     </button>
+                     <>
+                        <button 
+                           onClick={handleStart}
+                           disabled={logic.isPaused || availableToAssemble <= 0}
+                           className={`w-full py-8 rounded-2xl font-bold text-3xl flex items-center justify-center gap-4 transition-all active:scale-95 shadow-xl ${
+                              logic.isPaused || availableToAssemble <= 0 ? 'bg-[#333] text-[#555] cursor-not-allowed' : 'bg-[#00ff88] text-[#1a1a1a] hover:bg-[#00dd77] hover:shadow-[0_0_40px_rgba(0,255,136,0.4)]'
+                           }`}
+                        >
+                           <Play className="w-10 h-10" /> INICIAR MONTAGEM
+                        </button>
+                        {availableToAssemble <= 0 && !logic.isPaused && (
+                           <div className="absolute bottom-24 left-0 right-0 text-center text-[#ff4444] text-sm">
+                              ⚠️ Bobinas insuficientes na fila
+                           </div>
+                        )}
+                     </>
                   ) : (
                      <button 
                         onClick={handleFinish}

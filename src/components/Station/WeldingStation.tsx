@@ -129,22 +129,49 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
     const scannedCode = itemInput.trim();
     if (!scannedCode) return;
 
-    // ✅ VALIDAÇÃO 1: Verificar se a bobina existe na fila
+    // ✅ VALIDAÇÃO 1: Verificar se o núcleo existe no banco de dados e pertence ao projeto
+    if (logic.selectedProject) {
+      try {
+        console.log('🔍 Validando núcleo no banco:', scannedCode);
+        const validation = await api.production.validateItem(
+          scannedCode, 
+          `${logic.selectedProject.piNumber}-${logic.selectedProject.item}`
+        );
+        
+        if (!validation.isValid) {
+          setVerificationStatus('invalid');
+          alert(`❌ ${validation.message}\n\nCódigo escaneado: ${scannedCode}\nProjeto: ${logic.selectedProject.piNumber}-${logic.selectedProject.item}`);
+          setItemInput('');
+          setTimeout(() => setVerificationStatus('idle'), 2000);
+          return;
+        }
+        
+        console.log('✅ Núcleo validado com sucesso:', validation);
+      } catch (error: any) {
+        setVerificationStatus('invalid');
+        alert(`❌ Erro ao validar núcleo no banco de dados:\n${error.message}\n\nCódigo: ${scannedCode}`);
+        setItemInput('');
+        setTimeout(() => setVerificationStatus('idle'), 2000);
+        return;
+      }
+    }
+
+    // ✅ VALIDAÇÃO 2: Verificar se o núcleo está na fila da estação
     const itemExists = queueData.find((item: any) => item.item_code === scannedCode);
     
     if (!itemExists) {
       // Código não existe na fila
       setVerificationStatus('invalid');
-      alert(`❌ Bobina ${scannedCode} não encontrada na fila!\n\nVerifique se:\n- O código está correto\n- A bobina foi produzida na Bobinagem\n- A bobina ainda não foi processada`);
+      alert(`❌ Núcleo ${scannedCode} não encontrado na fila desta estação!\n\nVerifique se:\n- O código está correto\n- O núcleo foi produzido na estação anterior\n- O núcleo ainda não foi processado`);
       setItemInput('');
       setTimeout(() => setVerificationStatus('idle'), 2000);
       return;
     }
 
-    // ✅ VALIDAÇÃO 2: Verificar se ainda há bobinas disponíveis
+    // ✅ VALIDAÇÃO 3: Verificar se ainda há itens disponíveis
     if (queueData.length === 0) {
       setVerificationStatus('invalid');
-      alert('❌ Não há bobinas disponíveis na fila para processar!');
+      alert('❌ Não há itens disponíveis na fila para processar!');
       setItemInput('');
       setTimeout(() => setVerificationStatus('idle'), 2000);
       return;
@@ -215,10 +242,36 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
   const handleFinish = async () => {
     if (logic.isPaused) return;
     
+    // ✅ VERIFICAÇÃO: Sessão deve estar ativa
+    if (!logic.sessionId) {
+      alert('❌ ERRO CRÍTICO: Nenhuma sessão ativa!\n\nA sessão foi perdida. Por favor:\n1. Finalize a sessão atual\n2. Selecione o operador e projeto novamente');
+      console.error('❌ sessionId não encontrado:', {
+        sessionId: logic.sessionId,
+        selectedProject: logic.selectedProject,
+        selectedOperator: logic.selectedOperator,
+        stationId: logic.currentStationId
+      });
+      return;
+    }
+    
+    if (!logic.selectedProject) {
+      alert('❌ ERRO: Nenhum projeto selecionado.');
+      console.error('❌ selectedProject não encontrado');
+      return;
+    }
+    
+    console.log('🔄 Finalizando produção...', {
+      sessionId: logic.sessionId,
+      currentItem: currentItem,
+      project: `${logic.selectedProject.piNumber}-${logic.selectedProject.item}`
+    });
+    
     try {
       // Registrar produção no backend
       // Se currentItem existe, usa ele. Se não, backend fará consumo FIFO
       await logic.logProduction(currentItem || undefined, 1, 'OK');
+      
+      console.log('✅ Produção registrada com sucesso');
       
       // ✅ Atualizar contador com valor real do backend
       const projectId = `${logic.selectedProject!.piNumber}-${logic.selectedProject!.item}`;

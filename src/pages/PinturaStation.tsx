@@ -1,10 +1,10 @@
-import React, { useState, useEffect } from 'react';
-import { Play, Square, CheckCircle, Package, ArrowRight, PaintBucket, Wind, Layers } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Play, Square, CheckCircle, Package, ArrowRight, PaintBucket, Wind, Layers, Plus, X, AlertCircle } from 'lucide-react';
 import { StationLayout } from '../components/Layout/StationLayout';
 import { useStationLogic } from '../hooks/useStationLogic';
 import { TimerDisplay } from '../components/TimerDisplay';
-import { BatchItemInput } from '../components/BatchItemInput';
 import { RhythmMonitor } from '../components/RhythmMonitor';
+import { api } from '../services/api';
 
 type PaintingStage = 'setup' | 'primer' | 'pintura' | 'secagem' | 'finished';
 
@@ -19,13 +19,24 @@ const STAGES: { id: PaintingStage; label: string; icon: any; targetMinutes: numb
 const TOTAL_CYCLE_MINUTES = STAGES.reduce((acc, s) => acc + s.targetMinutes, 0);
 const TARGET_RATE = 60 / TOTAL_CYCLE_MINUTES; // Batches per hour
 
+interface BatchItem {
+  code: string;
+  id: string; // WorkItem ID
+}
+
 export function PinturaStation() {
   const logic = useStationLogic();
   
   // Local state
   const [stage, setStage] = useState<PaintingStage>('setup');
-  const [batchItems, setBatchItems] = useState<string[]>([]);
+  const [batchItems, setBatchItems] = useState<BatchItem[]>([]);
   const [startTime, setStartTime] = useState<Date | null>(null);
+  const [batchId, setBatchId] = useState<string | null>(null);
+  
+  // Input State
+  const [inputCode, setInputCode] = useState('');
+  const [isValidating, setIsValidating] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
   
   // Rhythm State
   const [stageStartTime, setStageStartTime] = useState<number>(Date.now());
@@ -40,6 +51,13 @@ export function PinturaStation() {
       setStartTime(new Date());
     } else {
       setStartTime(null);
+    }
+  }, [stage]);
+
+  // Focus input on setup
+  useEffect(() => {
+    if (stage === 'setup') {
+      setTimeout(() => inputRef.current?.focus(), 100);
     }
   }, [stage]);
 
@@ -61,21 +79,113 @@ export function PinturaStation() {
     setCurrentRate(TARGET_RATE * efficiency);
   };
 
-  const handleNextStage = () => {
-    updateRhythm(stage);
-    const currentIndex = STAGES.findIndex(s => s.id === stage);
-    if (currentIndex < STAGES.length - 1) {
-      setStage(STAGES[currentIndex + 1].id);
-    } else {
-      setStage('finished');
+  const handleAddItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const code = inputCode.trim();
+    if (!code) return;
+    
+    if (batchItems.some(i => i.code === code)) {
+      alert('Item já adicionado ao lote.');
+      setInputCode('');
+      return;
+    }
+
+    setIsValidating(true);
+    try {
+      const match = code.match(/^(\d+-\d+)\//);
+      const projectId = match ? match[1] : null;
+
+      if (!projectId) {
+        throw new Error('Formato inválido.');
+      }
+
+      const validation = await api.production.validateItem(code, projectId, 'pintura');
+      if (!validation.isValid || !validation.item) {
+        throw new Error(validation.message);
+      }
+
+      setBatchItems([...batchItems, { code, id: validation.item.id }]);
+      setInputCode('');
+    } catch (error: any) {
+      alert(`Erro: ${error.message}`);
+    } finally {
+      setIsValidating(false);
+      inputRef.current?.focus();
+    }
+  };
+
+  const handleRemoveItem = (code: string) => {
+    setBatchItems(batchItems.filter(i => i.code !== code));
+  };
+
+  const logStage = async (action: 'START' | 'FINISH' | 'PAUSE', stageName: string) => {
+    try {
+        await Promise.all(batchItems.map(item => {
+            const match = item.code.match(/^(\d+-\d+)\//);
+            const projectId = match ? match[1] : '';
+            return api.production.logProduction({
+                sessionId: logic.sessionId || undefined,
+                stationId: 'pintura',
+                operatorId: logic.selectedOperator?.id,
+                projectId,
+                action,
+                status: action === 'FINISH' ? 'OK' : undefined,
+                itemCode: item.code,
+                notes: `${action === 'START' ? 'Iniciando' : action === 'FINISH' ? 'Finalizando' : 'Pausando'} etapa: ${stageName}`
+            });
+        }));
+    } catch (error) {
+        console.error(`Erro ao logar etapa ${stageName}:`, error);
+    }
+  };
+
+  const handleNextStage = async () => {
+    if (batchItems.length === 0) return;
+
+    try {
+        if (stage === 'setup') {
+            // 1. Iniciar Batch Global
+            const batch = await api.batch.start({
+                stationId: 'pintura',
+                operatorId: logic.selectedOperator?.id, // Opcional
+                workItemIds: batchItems.map(i => i.id)
+            });
+            setBatchId(batch.id);
+
+            // 2. Registrar Início Primer
+            await logStage('START', 'Primer');
+            
+            setStage('primer');
+        } else if (stage === 'primer') {
+            await logStage('PAUSE', 'Primer');
+            await logStage('START', 'Pintura');
+            setStage('pintura');
+        } else if (stage === 'pintura') {
+            await logStage('PAUSE', 'Pintura');
+            await logStage('START', 'Secagem');
+            setStage('secagem');
+        } else if (stage === 'secagem') {
+            await logStage('FINISH', 'Secagem');
+            
+            // Finalizar Batch Global -> Move para Embalagem
+            if (batchId) {
+                await api.batch.finish(batchId);
+            }
+            
+            setStage('finished');
+        }
+        
+        updateRhythm(stage);
+    } catch (error: any) {
+        alert(`Erro ao avançar etapa: ${error.message}`);
     }
   };
 
   const handleFinish = () => {
     setStage('setup');
     setBatchItems([]);
+    setBatchId(null);
     setStartTime(null);
-    // Reset rhythm for next batch
     setCumulativeActualTime(0);
     setCumulativeTargetTime(0);
     setCurrentRate(TARGET_RATE);
@@ -147,7 +257,7 @@ export function PinturaStation() {
             <div className="max-w-4xl mx-auto w-full flex flex-col h-full animate-fade-in">
               <div className="bg-[#1a1a1a] p-4 rounded-lg mb-6 border border-[#3a3a3a] flex justify-between items-center">
                 <div className="text-[#a0a0a0]">
-                  Pintor: <span className="text-white font-bold">{logic.selectedOperator?.name}</span>
+                  Pintor: <span className="text-white font-bold">{logic.selectedOperator?.name || 'Não selecionado'}</span>
                 </div>
               </div>
 
@@ -156,8 +266,48 @@ export function PinturaStation() {
                 Carregamento do Varal
               </h2>
 
-              <div className="flex-1 overflow-hidden flex flex-col">
-                 <BatchItemInput items={batchItems} onItemsChange={setBatchItems} placeholder="Escanear peça..." />
+              {/* Manual Input */}
+              <div className="mb-4">
+                <form onSubmit={handleAddItem} className="flex gap-2">
+                  <input 
+                    ref={inputRef}
+                    type="text" 
+                    value={inputCode} 
+                    onChange={e => setInputCode(e.target.value)} 
+                    placeholder="Escaneie a peça..." 
+                    className="flex-1 bg-[#1a1a1a] text-white px-4 py-3 rounded-lg border-2 border-[#3a3a3a] focus:border-[#00ff88] focus:outline-none font-mono text-sm"
+                    disabled={isValidating}
+                    autoFocus
+                  />
+                  <button 
+                    type="submit" 
+                    disabled={isValidating || !inputCode.trim()}
+                    className={`px-6 py-3 rounded-lg font-bold flex items-center gap-2 transition-colors ${
+                      isValidating || !inputCode.trim() 
+                        ? 'bg-[#3a3a3a] text-[#555] cursor-not-allowed'
+                        : 'bg-[#00ff88] text-[#1a1a1a] hover:bg-[#00dd77]'
+                    }`}
+                  >
+                    {isValidating ? '...' : <Plus className="w-5 h-5" />}
+                  </button>
+                </form>
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-2 border border-[#3a3a3a] rounded-lg p-2 bg-[#1f1f1f]">
+                 {batchItems.length === 0 ? (
+                    <div className="h-full flex items-center justify-center text-[#555] italic">
+                        Nenhuma peça carregada
+                    </div>
+                 ) : (
+                    batchItems.map(item => (
+                        <div key={item.code} className="flex items-center justify-between bg-[#2a2a2a] px-4 py-3 rounded-lg border border-[#3a3a3a]">
+                            <span className="text-white font-mono font-bold">{item.code}</span>
+                            <button onClick={() => handleRemoveItem(item.code)} className="text-[#ff4444] hover:text-[#ff6666]">
+                                <X className="w-5 h-5" />
+                            </button>
+                        </div>
+                    ))
+                 )}
               </div>
 
               <div className="mt-6">
@@ -171,7 +321,7 @@ export function PinturaStation() {
                   }`}
                 >
                   <ArrowRight className="w-6 h-6" />
-                  FINALIZAR CARREGAMENTO
+                  INICIAR PROCESSO
                 </button>
               </div>
             </div>
@@ -214,7 +364,7 @@ export function PinturaStation() {
                
                <h2 className="text-4xl font-bold text-white mb-4">Processo Concluído!</h2>
                <p className="text-[#a0a0a0] text-xl mb-12">
-                 O varal com {batchItems.length} peças finalizou o ciclo de pintura.
+                 O varal com {batchItems.length} peças finalizou o ciclo de pintura e foi enviado para Embalagem.
                </p>
 
                <button

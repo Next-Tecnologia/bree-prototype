@@ -336,7 +336,7 @@ export const api = {
      * Busca máquinas por estação
      */
     getByStation: (stationId: string) => 
-      fetchAPI(`${API_URL}/api/machines/station/${stationId}`),
+      fetchAPI(`${API_URL}/api/machines?stationId=${stationId}`),
   },
 
   /**
@@ -362,10 +362,10 @@ export const api = {
      * Registra apontamento de produção
      */
     logProduction: (data: {
-      sessionId: string;
+      sessionId?: string;
       stationId: string;
-      operatorId: string;
-      projectId: string;
+      operatorId?: string;
+      projectId?: string;
       action: 'START' | 'FINISH' | 'PAUSE' | 'RESUME';
       quantity?: number;
       status?: 'OK' | 'NOK' | 'REWORK';
@@ -417,6 +417,21 @@ export const api = {
       }),
 
     /**
+     * Registra operação de montagem
+     */
+    assemble: (data: {
+      sessionId: string;
+      stationId: string;
+      projectId: string; // ID ou PI-Item
+      childItemCodes?: string[];
+      quantity?: number;
+    }) => 
+      fetchAPI(`${API_URL}/api/production/assemble`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    /**
      * Busca histórico de produção
      */
     getHistory: (filters?: {
@@ -443,6 +458,18 @@ export const api = {
         method: 'POST',
         body: JSON.stringify({ sessionId }),
       }),
+
+    /**
+     * Busca o próximo número de série que será gerado
+     */
+    getNextSerial: (projectId: string) => 
+      fetchAPI(`${API_URL}/api/production/next-serial/${projectId}`),
+
+    /**
+     * Valida se um item pertence ao projeto especificado
+     */
+    validateItem: (itemCode: string, projectId: string, stationId?: string) => 
+      fetchAPI(`${API_URL}/api/production/validate-item/${encodeURIComponent(itemCode)}/${projectId}${stationId ? `?stationId=${stationId}` : ''}`),
   },
 
   /**
@@ -456,7 +483,7 @@ export const api = {
     registerTest: (data: {
       workItemId: string;
       stationId: string;
-      operatorId: string;
+      operatorId?: string;
       result: 'approved' | 'rejected';
       failureType?: string;
       severity?: 'low' | 'medium' | 'critical';
@@ -518,10 +545,10 @@ export const api = {
      */
     start: (data: {
       stationId: string;
-      operatorId: string;
+      operatorId?: string;
       machineId?: string;
       workItemIds: string[];
-      countdownDurationSeconds?: number;
+      countdownSeconds?: number;
     }) => 
       fetchAPI(`${API_URL}/api/batch/start`, {
         method: 'POST',
@@ -531,9 +558,10 @@ export const api = {
     /**
      * Finaliza operação em lote
      */
-    finish: (id: string) => 
+    finish: (id: string, data?: { operationType?: 'Secagem' | 'Impregnação' }) => 
       fetchAPI(`${API_URL}/api/batch/${id}/finish`, {
         method: 'POST',
+        body: JSON.stringify(data || {}),
       }),
 
     /**

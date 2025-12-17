@@ -35,38 +35,149 @@ export function useStationLogic() {
   };
 
   const handleProjectSelect = async (project: Project, stationId: string) => {
-    setSelectedProject(project);
-    setCurrentStationId(stationId);
-    setFlowStep('operation');
-    setStartTime(new Date());
-    setAccumulatedTime(0);
-    setIsPaused(false);
-
-    // Iniciar sessão no backend
+    console.log('🎯 [handleProjectSelect] INÍCIO', {
+      project: `${project.piNumber}-${project.item}`,
+      stationId,
+      selectedOperator: selectedOperator?.id,
+      selectedMachine: selectedMachine?.id
+    });
+    
+    // ✅ CRÍTICO: NÃO avançar para operação até sessão ser criada
+    // Manter no estado atual durante o processo
+    
+    // Iniciar sessão no backend PRIMEIRO
+    const sessionData = {
+      stationId,
+      operatorId: selectedOperator!.id,
+      machineId: selectedMachine?.id,
+      projectId: `${project.piNumber}-${project.item}`,
+    };
+    
+    console.log('🔄 [handleProjectSelect] Iniciando sessão no backend...', sessionData);
+    
     try {
-      const response = await api.production.startSession({
-        stationId,
-        operatorId: selectedOperator!.id,
-        machineId: selectedMachine?.id,
-        projectId: `${project.piNumber}-${project.item}`, // Usar piNumber-item como ID
+      const response = await api.production.startSession(sessionData);
+      
+      console.log('📥 [handleProjectSelect] Resposta recebida:', response);
+      
+      // Verificar se recebeu o sessionId
+      if (!response.sessionId && !response.id) {
+        console.error('❌ [handleProjectSelect] ERRO CRÍTICO: Backend não retornou sessionId!', response);
+        alert(`❌ Erro ao iniciar sessão:\n\nO servidor não retornou um ID de sessão válido.\n\nPor favor, verifique:\n- Conexão com o servidor\n- Se o projeto ${project.piNumber}-${project.item} existe no banco de dados`);
+        return; // Não avança
+      }
+      
+      const sessionId = response.sessionId || response.id;
+      console.log('✅ [handleProjectSelect] SessionId recebido:', sessionId);
+      
+      // ✅ AGORA SIM: Com sessão criada, atualizar estados
+      setSessionId(sessionId);
+      setSelectedProject(project);
+      setCurrentStationId(stationId);
+      setStartTime(new Date());
+      setAccumulatedTime(0);
+      setIsPaused(false);
+      setFlowStep('operation');
+      
+      console.log('✅ [handleProjectSelect] Sessão iniciada com sucesso!', {
+        sessionId,
+        project: `${project.piNumber}-${project.item}`,
+        flowStep: 'operation'
       });
       
-      setSessionId(response.sessionId || response.id);
-      console.log('✅ Sessão iniciada:', response);
-    } catch (error) {
-      console.error('❌ Erro ao iniciar sessão:', error);
-      // Continua mesmo com erro para não bloquear operação
+    } catch (error: any) {
+      console.error('❌ [handleProjectSelect] Erro ao iniciar sessão:', error);
+      console.error('❌ [handleProjectSelect] Stack trace:', error.stack);
+      
+      // Mostrar erro detalhado para o usuário
+      const errorMessage = error?.message || 'Erro desconhecido ao iniciar sessão';
+      alert(`❌ Erro ao iniciar sessão:\n\n${errorMessage}\n\nPor favor:\n1. Verifique sua conexão com a internet\n2. Certifique-se de que o servidor está rodando (porta 3001)\n3. Verifique se o projeto existe no banco de dados\n\nDetalhes técnicos:\n${error.stack || error.toString()}`);
+      
+      // NÃO avança para operação em caso de erro
+      console.log('❌ [handleProjectSelect] Operação cancelada devido ao erro');
     }
   };
 
-  const handleScanItem = (itemCode: string, project: Project, sequence: number) => {
-    setScannedItemCode(itemCode);
-    setItemSequence(sequence);
-    setSelectedProject(project);
-    setFlowStep('operation');
-    setStartTime(new Date());
-    setAccumulatedTime(0);
-    setIsPaused(false);
+  const handleScanItem = async (itemCode: string, project: Project, sequence: number, stationId: string): Promise<boolean> => {
+    console.log('🎯 [handleScanItem] INÍCIO', {
+      itemCode,
+      project: `${project.piNumber}-${project.item}`,
+      sequence,
+      stationId,
+      selectedOperator: selectedOperator?.id
+    });
+    
+    // ✅ VALIDAÇÃO 1: Verificar se o núcleo existe no banco de dados
+    try {
+      console.log('🔍 [handleScanItem] Validando núcleo no banco...');
+      const validation = await api.production.validateItem(
+        itemCode,
+        `${project.piNumber}-${project.item}`,
+        stationId // ✅ Passar stationId para validar duplicidade
+      );
+      
+      if (!validation.isValid) {
+        console.error('❌ [handleScanItem] Núcleo inválido:', validation.message);
+        alert(`❌ ${validation.message}\n\nCódigo escaneado: ${itemCode}\nProjeto: ${project.piNumber}-${project.item}`);
+        return false; // Bloqueia o avanço
+      }
+      
+      console.log('✅ [handleScanItem] Núcleo validado:', validation);
+    } catch (error: any) {
+      console.error('❌ [handleScanItem] Erro ao validar núcleo:', error);
+      alert(`❌ Erro ao validar núcleo:\n${error.message}\n\nCódigo: ${itemCode}`);
+      return false; // Bloqueia o avanço
+    }
+    
+    // ✅ INICIAR SESSÃO NO BACKEND (igual ao handleProjectSelect)
+    const sessionData = {
+      stationId,
+      operatorId: selectedOperator!.id,
+      machineId: selectedMachine?.id,
+      projectId: `${project.piNumber}-${project.item}`,
+    };
+    
+    console.log('🔄 [handleScanItem] Iniciando sessão no backend...', sessionData);
+    
+    try {
+      const response = await api.production.startSession(sessionData);
+      
+      console.log('📥 [handleScanItem] Resposta recebida:', response);
+      
+      // Verificar se recebeu o sessionId
+      if (!response.sessionId && !response.id) {
+        console.error('❌ [handleScanItem] ERRO CRÍTICO: Backend não retornou sessionId!', response);
+        alert(`❌ Erro ao iniciar sessão:\n\nO servidor não retornou um ID de sessão válido.\n\nVerifique se o projeto ${project.piNumber}-${project.item} existe no banco de dados.`);
+        return false; // Não avança
+      }
+      
+      const newSessionId = response.sessionId || response.id;
+      console.log('✅ [handleScanItem] SessionId recebido:', newSessionId);
+      
+      // ✅ AGORA SIM: Com sessão criada e núcleo validado, atualizar estados
+      setSessionId(newSessionId);
+      setCurrentStationId(stationId);
+      setScannedItemCode(itemCode);
+      setItemSequence(sequence);
+      setSelectedProject(project);
+      setStartTime(new Date());
+      setAccumulatedTime(0);
+      setIsPaused(false);
+      setFlowStep('operation');
+      
+      console.log('✅ [handleScanItem] Sessão iniciada com sucesso!', {
+        sessionId: newSessionId,
+        itemCode,
+        project: `${project.piNumber}-${project.item}`,
+        flowStep: 'operation'
+      });
+      return true;
+      
+    } catch (error: any) {
+      console.error('❌ [handleScanItem] Erro ao iniciar sessão:', error);
+      alert(`❌ Erro ao iniciar sessão:\n\n${error.message}\n\nVerifique sua conexão e se o servidor está rodando.`);
+      return false;
+    }
   };
 
   const handlePause = async (reason: string) => {
@@ -181,27 +292,58 @@ export function useStationLogic() {
 
   // Método para registrar produção (usado pelas estações)
   const logProduction = async (itemCode?: string, quantity: number = 1, status: 'OK' | 'NOK' | 'REWORK' = 'OK', notes: string = '') => {
-    if (!sessionId || !currentStationId || !selectedOperator || !selectedProject) {
-      console.warn('⚠️ Sessão não iniciada, não é possível registrar produção');
-      throw new Error("Sessão não iniciada");
+    // ✅ VALIDAÇÃO DETALHADA: Verificar todos os dados necessários
+    if (!sessionId) {
+      console.error('❌ ERRO: sessionId não definido', {
+        sessionId,
+        currentStationId,
+        selectedOperator,
+        selectedProject
+      });
+      throw new Error("Sessão não iniciada - sessionId ausente");
+    }
+    
+    if (!currentStationId) {
+      console.error('❌ ERRO: currentStationId não definido');
+      throw new Error("Estação não definida");
+    }
+    
+    if (!selectedOperator) {
+      console.error('❌ ERRO: selectedOperator não definido');
+      throw new Error("Operador não selecionado");
+    }
+    
+    if (!selectedProject) {
+      console.error('❌ ERRO: selectedProject não definido');
+      throw new Error("Projeto não selecionado");
     }
 
+    const productionData = {
+      sessionId,
+      stationId: currentStationId,
+      operatorId: selectedOperator.id,
+      projectId: `${selectedProject.piNumber}-${selectedProject.item}`,
+      action: 'FINISH' as const,
+      quantity,
+      status,
+      itemCode,
+      notes,
+    };
+    
+    console.log('🔄 Registrando produção...', productionData);
+
     try {
-      const response = await api.production.logProduction({
-        sessionId,
-        stationId: currentStationId,
-        operatorId: selectedOperator.id,
-        projectId: `${selectedProject.piNumber}-${selectedProject.item}`,
-        action: 'FINISH',
+      const response = await api.production.logProduction(productionData);
+      console.log('✅ Produção registrada com sucesso:', {
+        itemCode,
         quantity,
         status,
-        itemCode,
-        notes,
+        response
       });
-      console.log('✅ Produção registrada:', itemCode, quantity, status, notes);
       return response;
-    } catch (error) {
+    } catch (error: any) {
       console.error('❌ Erro ao registrar produção:', error);
+      console.error('📋 Dados enviados:', productionData);
       throw error; // ✅ Re-throw para que o frontend possa tratar o erro
     }
   };
@@ -213,6 +355,7 @@ export function useStationLogic() {
     selectedMachine,
     selectedProject,
     scannedItemCode,
+    setScannedItemCode,
     itemSequence,
     startTime,
     accumulatedTime,

@@ -1,11 +1,11 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Play, CheckCircle, XCircle, ScanLine, AlertTriangle } from 'lucide-react';
+import { CheckCircle, XCircle, ScanLine, AlertTriangle } from 'lucide-react';
 import { useStationLogic } from '../../hooks/useStationLogic';
 import { StationLayout } from '../Layout/StationLayout';
 import { TimerDisplay } from '../TimerDisplay';
 import { RhythmMonitor } from '../RhythmMonitor';
 import { ProjectMonitor } from '../ProjectMonitor';
-import { MOCK_PROJECTS } from '../../data/stations';
+import { api } from '../../services/api';
 import { Project } from '../../types';
 
 interface TestingStationProps {
@@ -13,31 +13,64 @@ interface TestingStationProps {
   stationId: string;
   inputLabel: string;
   unitLabel: string;
-  projectFilter?: (p: Project) => boolean;
-  useScannerForSelection?: boolean;
 }
 
 type TestStatus = 'idle' | 'testing' | 'approved' | 'rejected';
 
-export function TestingStation({ title, stationId, inputLabel, unitLabel, projectFilter, useScannerForSelection }: TestingStationProps) {
+export function TestingStation({ title, stationId, inputLabel, unitLabel }: TestingStationProps) {
   const logic = useStationLogic();
   const inputRef = useRef<HTMLInputElement>(null);
   
   // Local State
-  const [approvedCount, setApprovedCount] = useState(0);
-  const [rejectedCount, setRejectedCount] = useState(0);
   const [testStatus, setTestStatus] = useState<TestStatus>('idle');
-  
   const [itemInput, setItemInput] = useState('');
   const [currentItem, setCurrentItem] = useState<string | null>(null);
   const [verificationStatus, setVerificationStatus] = useState<'idle' | 'valid' | 'invalid'>('idle');
+  const [errorMessage, setErrorMessage] = useState('');
+  
+  // Metrics State
+  const [approvedCount, setApprovedCount] = useState(0);
+  const [rejectedCount, setRejectedCount] = useState(0);
+  const [isLoadingMetrics, setIsLoadingMetrics] = useState(false);
   
   // Reject Dialog
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
 
-  // Filter projects
-  const projectsToDisplay = projectFilter ? MOCK_PROJECTS.filter(projectFilter) : MOCK_PROJECTS.filter(p => p.status === 'in-progress');
+  // Carregar métricas reais
+  useEffect(() => {
+    const fetchMetrics = async () => {
+      if (logic.currentStationId) {
+        setIsLoadingMetrics(true);
+        try {
+          const startOfDay = new Date();
+          startOfDay.setHours(0, 0, 0, 0);
+          
+          const history = await api.production.getHistory({
+            stationId: logic.currentStationId,
+            startDate: startOfDay.toISOString(),
+            limit: 200 // Limite razoável para o dia
+          });
+          
+          // Filtrar por status OK e NOK
+          const approved = history.filter((log: any) => log.action === 'FINISH' && log.status === 'OK').length;
+          const rejected = history.filter((log: any) => log.action === 'FINISH' && log.status === 'NOK').length;
+          
+          setApprovedCount(approved);
+          setRejectedCount(rejected);
+        } catch (error) {
+          console.error('Erro ao buscar métricas:', error);
+        } finally {
+          setIsLoadingMetrics(false);
+        }
+      }
+    };
+
+    fetchMetrics();
+    // Auto-refresh a cada 30s
+    const interval = setInterval(fetchMetrics, 30000);
+    return () => clearInterval(interval);
+  }, [logic.currentStationId, testStatus]); // Atualiza quando finaliza um teste
 
   // Focus management
   useEffect(() => {
@@ -46,86 +79,141 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel, projec
     }
   }, [logic.flowStep, logic.isPaused, testStatus]);
 
-  // Reset local state on project change
-  useEffect(() => {
-    setApprovedCount(0);
-    setRejectedCount(0);
-    setTestStatus('idle');
-    setCurrentItem(null);
-    logic.stopTimer();
-  }, [logic.selectedProject]);
-
-  // Auto-start test when coming from scanner selection
-  useEffect(() => {
-    if (logic.scannedItemCode && testStatus === 'idle' && logic.flowStep === 'operation') {
-      // Capacitor escaneado - inicia teste automaticamente
-      setCurrentItem(logic.scannedItemCode);
-      setTestStatus('testing');
-      logic.resetTimer();
-    }
-  }, [logic.scannedItemCode, logic.flowStep]);
-
-  const handleScan = (e: React.FormEvent) => {
+  const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (logic.isPaused || testStatus === 'testing') return;
 
     const scannedCode = itemInput.trim();
     if (!scannedCode) return;
 
-    // Validação: aceita qualquer código não vazio
-    const isValid = true;
-    
-    if (isValid) {
+    try {
+      // 1. Parse Project ID from Code (Format: 12345-01/005)
+      const match = scannedCode.match(/^(\d+-\d+)\/(\d+)$/);
+      
+      if (!match) {
+        throw new Error('Formato inválido. Use PI-ITEM/SEQ (ex: 12345-01/005)');
+      }
+
+      const projectCode = match[1];
+      const sequence = parseInt(match[2], 10);
+
+      // 2. Find Project
+      // Como não temos ID, buscamos na lista de ativos
+      const activeProjects = await api.projects.getActive();
+      const project = activeProjects.find((p: any) => `${p.piNumber}-${p.item}` === projectCode);
+
+      if (!project) {
+        throw new Error(`Projeto ${projectCode} não encontrado ou inativo.`);
+      }
+
+      // Adapter para o tipo Project esperado pelo logic
+      const projectAdapter: Project = {
+        id: project.id,
+        piNumber: project.piNumber,
+        item: project.item,
+        customerName: project.customerName,
+        model: project.model,
+        totalCoils: project.totalCoils,
+        producedCoils: project.producedCoils || 0,
+        status: project.status,
+        startDate: new Date(project.startDate),
+        // Campos obrigatórios do frontend
+        coilsWithFuseLink: project.coilsWithFuseLink || 0,
+        specifications: {
+          voltage: project.specifications?.voltage || 'N/A',
+          capacitance: project.specifications?.capacitance || 'N/A',
+          coilsPerCapacitor: project.specifications?.coilsPerCapacitor || 0,
+          hasFuseLink: project.specifications?.hasFuseLink || false
+        },
+        // Campos opcionais
+        windingSpecs: project.windingSpecs
+      };
+
+      // 3. Setup Session / Select Project
+      if (!logic.sessionId) {
+        // Se não tem sessão, handleScanItem cria uma
+        const success = await logic.handleScanItem(scannedCode, projectAdapter, sequence, stationId);
+        if (!success) {
+          setVerificationStatus('invalid');
+          setItemInput('');
+          return;
+        }
+      } else {
+        // Se já tem sessão, apenas valida e atualiza estado
+        const validation = await api.production.validateItem(scannedCode, projectCode, stationId);
+        if (!validation.isValid) {
+          throw new Error(validation.message);
+        }
+        
+        logic.setSelectedProject(projectAdapter);
+        logic.setScannedItemCode(scannedCode);
+        logic.resetTimer();
+      }
+
       setCurrentItem(scannedCode);
       setVerificationStatus('valid');
-      setTestStatus('testing'); // Inicia teste automaticamente
-      logic.resetTimer(); // Inicia timer
+      setTestStatus('testing');
       setItemInput('');
+      
       setTimeout(() => setVerificationStatus('idle'), 2000);
-    } else {
+
+    } catch (error: any) {
+      console.error('Erro no scan:', error);
       setVerificationStatus('invalid');
+      setErrorMessage(error.message);
+      
       setTimeout(() => {
         setVerificationStatus('idle');
+        setErrorMessage('');
         setItemInput('');
+        inputRef.current?.focus();
       }, 3000);
     }
   };
 
-  const handleStartTest = () => {
-    if (logic.isPaused || !currentItem) return;
-    setTestStatus('testing');
-    logic.resetTimer();
-  };
-
-  const handleApprove = () => {
-    setTestStatus('approved');
-    setApprovedCount(prev => prev + 1);
-    logic.stopTimer();
+  const handleApprove = async () => {
+    if (!currentItem) return;
     
-    // Auto reset after 2 seconds
-    setTimeout(() => {
-      setTestStatus('idle');
-      setCurrentItem(null);
-    }, 2000);
-  };
-
-  const handleReject = () => {
-    setShowRejectDialog(true);
-  };
-
-  const handleConfirmReject = () => {
-    if (rejectReason.trim()) {
-      setTestStatus('rejected');
-      setRejectedCount(prev => prev + 1);
-      setShowRejectDialog(false);
-      setRejectReason('');
+    try {
+      await logic.logProduction(currentItem, 1, 'OK');
+      
+      setTestStatus('approved');
       logic.stopTimer();
       
       // Auto reset after 2 seconds
       setTimeout(() => {
         setTestStatus('idle');
         setCurrentItem(null);
+        inputRef.current?.focus();
       }, 2000);
+    } catch (error: any) {
+      alert(`Erro ao aprovar: ${error.message}`);
+    }
+  };
+
+  const handleReject = () => {
+    setShowRejectDialog(true);
+  };
+
+  const handleConfirmReject = async () => {
+    if (rejectReason.trim() && currentItem) {
+      try {
+        await logic.logProduction(currentItem, 1, 'NOK', rejectReason);
+        
+        setTestStatus('rejected');
+        setShowRejectDialog(false);
+        setRejectReason('');
+        logic.stopTimer();
+        
+        // Auto reset after 2 seconds
+        setTimeout(() => {
+          setTestStatus('idle');
+          setCurrentItem(null);
+          inputRef.current?.focus();
+        }, 2000);
+      } catch (error: any) {
+        alert(`Erro ao reprovar: ${error.message}`);
+      }
     }
   };
 
@@ -133,7 +221,7 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel, projec
   const totalTested = approvedCount + rejectedCount;
   const elapsedHours = logic.getElapsedSeconds() / 3600;
   const currentRate = totalTested > 0 && elapsedHours > 0 ? totalTested / elapsedHours : 0;
-  const targetRate = 12; // 12 tests per hour (5 min per test)
+  const targetRate = 12; 
   const approvalRate = totalTested > 0 ? Math.round((approvedCount / totalTested) * 100) : 0;
 
   const Metrics = (
@@ -171,9 +259,8 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel, projec
       stationId={stationId} 
       logic={logic}
       metrics={Metrics}
-      projects={projectsToDisplay}
       hideMachineSelection={true}
-      useScannerForSelection={useScannerForSelection}
+      skipProjectSelection={true} // Pula seleção manual de projeto
     >
         <div className={`flex-1 bg-[#2a2a2a] rounded-2xl border ${
           logic.isPaused ? 'border-[#ffd700]' : 
@@ -255,15 +342,15 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel, projec
                <div className="w-full max-w-lg grid grid-cols-3 gap-4">
                   <div className="bg-[#1a1a1a] p-4 rounded-xl text-center border border-[#3a3a3a]">
                     <div className="text-[#a0a0a0] text-xs uppercase mb-1">Total</div>
-                    <div className="text-white font-bold text-3xl font-mono">{totalTested}</div>
+                    <div className="text-white font-bold text-3xl font-mono">{isLoadingMetrics ? '...' : totalTested}</div>
                   </div>
                   <div className="bg-[#1a1a1a] p-4 rounded-xl text-center border border-[#00ff88]/30">
                     <div className="text-[#a0a0a0] text-xs uppercase mb-1">Aprovados</div>
-                    <div className="text-[#00ff88] font-bold text-3xl font-mono">{approvedCount}</div>
+                    <div className="text-[#00ff88] font-bold text-3xl font-mono">{isLoadingMetrics ? '...' : approvedCount}</div>
                   </div>
                   <div className="bg-[#1a1a1a] p-4 rounded-xl text-center border border-[#ff4444]/30">
                     <div className="text-[#a0a0a0] text-xs uppercase mb-1">Reprovados</div>
-                    <div className="text-[#ff4444] font-bold text-3xl font-mono">{rejectedCount}</div>
+                    <div className="text-[#ff4444] font-bold text-3xl font-mono">{isLoadingMetrics ? '...' : rejectedCount}</div>
                   </div>
                </div>
 
@@ -275,7 +362,7 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel, projec
                )}
                {verificationStatus === 'invalid' && (
                   <div className="flex items-center gap-2 text-[#ff4444] bg-[#ff4444]/10 px-4 py-2 rounded-lg animate-fade-in">
-                     <AlertTriangle className="w-5 h-5" /> Código Inválido
+                     <AlertTriangle className="w-5 h-5" /> {errorMessage || 'Código Inválido'}
                   </div>
                )}
             </div>

@@ -102,6 +102,7 @@ export interface TestResult {
   notes?: string;
 }
 export interface Project {
+  id?: string;
   piNumber: string;
   item: string;
   customerName: string;

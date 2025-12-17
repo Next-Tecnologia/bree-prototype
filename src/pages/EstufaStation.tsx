@@ -1,34 +1,40 @@
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { MultiBatchStation } from '../components/Station/MultiBatchStation';
 import { Machine } from '../types';
-
-const OVEN_MACHINES: Machine[] = [
-  {
-    id: 'estufa1',
-    name: 'Estufa 1',
-    type: 'Oven',
-    status: 'available'
-  },
-  {
-    id: 'estufa2',
-    name: 'Estufa 2',
-    type: 'Oven',
-    status: 'available'
-  },
-  {
-    id: 'estufa3',
-    name: 'Estufa 3',
-    type: 'Oven',
-    status: 'available'
-  }
-];
+import { api } from '../services/api';
 
 export function EstufaStationV2() {
+  const [machines, setMachines] = useState<Machine[]>([]);
+  const [isLoading, setIsLoading] = useState(true);
+
+  useEffect(() => {
+    const fetchMachines = async () => {
+      try {
+        const data = await api.machines.getByStation('estufa');
+        setMachines(data);
+      } catch (error) {
+        console.error('Erro ao buscar máquinas da estufa:', error);
+      } finally {
+        setIsLoading(false);
+      }
+    };
+
+    fetchMachines();
+  }, []);
+
+  if (isLoading) {
+    return (
+      <div className="min-h-screen bg-[#1a1a1a] flex items-center justify-center text-white">
+        Carregando...
+      </div>
+    );
+  }
+
   return (
     <MultiBatchStation
       title="Estufa"
       stationId="estufa"
-      machines={OVEN_MACHINES}
+      machines={machines}
       hideOperationType={true}
       hideSaasAlert={true}
       isCountdown={true}
