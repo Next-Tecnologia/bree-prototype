@@ -310,7 +310,8 @@ router.get('/next-serial/:projectId', async (req: Request, res: Response) => {
     
     // Buscar última sequência
     const prefix = projectId;
-    const lastSeq = await productionService.getLastSequence(projectId, prefix);
+    // ✅ Usar / como separador para núcleos
+    const lastSeq = await productionService.getLastSequence(projectId, prefix, '/');
     const nextSeq = lastSeq + 1;
     const nextSerial = `${prefix}/${String(nextSeq).padStart(4, '0')}`;
     

@@ -46,7 +46,7 @@ export async function startBatch(data: StartBatchDTO): Promise<BatchOperation> {
   }
 
   // Verificar se algum work_item já está em outro lote ativo
-  const { data: activeBatches, error: activeBatchesError } = await supabase
+  const { data: existingBatches, error: activeBatchesError } = await supabase
     .from('batch_operations')
     .select('work_item_ids')
     .eq('status', 'in-progress');
@@ -55,8 +55,8 @@ export async function startBatch(data: StartBatchDTO): Promise<BatchOperation> {
     throw new Error(`Erro ao verificar lotes ativos: ${activeBatchesError.message}`);
   }
 
-  if (activeBatches && activeBatches.length > 0) {
-    const activeWorkItemIds = activeBatches.flatMap((batch: any) => batch.work_item_ids || []);
+  if (existingBatches && existingBatches.length > 0) {
+    const activeWorkItemIds = existingBatches.flatMap((batch: any) => batch.work_item_ids || []);
     const duplicates = data.workItemIds.filter(id => activeWorkItemIds.includes(id));
     
     if (duplicates.length > 0) {
@@ -109,6 +109,42 @@ export async function startBatch(data: StartBatchDTO): Promise<BatchOperation> {
   if (updateError) {
     console.error('Erro ao atualizar work_items:', updateError);
   }
+
+  // Atualizar rótulo da estação com TODOS os lotes ativos (para suportar múltiplas máquinas)
+  const activeBatches = await getActiveBatches(data.stationId);
+  const labels: string[] = [];
+
+  for (const batch of activeBatches) {
+    const { data: items } = await supabase
+      .from('work_items')
+      .select('item_code')
+      .in('id', batch.work_item_ids || []);
+    
+    if (items && items.length > 0) {
+      // Tentar pegar o nome da máquina se disponível
+      let machineLabel = '';
+      if (batch.machine_id) {
+        const { data: machine } = await supabase.from('machines').select('name').eq('id', batch.machine_id).single();
+        if (machine) machineLabel = `${machine.name}: `;
+      }
+      
+      // Simplificar lista se for muito longa
+      const codes = items.map(i => i.item_code).join(', ');
+      labels.push(`${machineLabel}${items.length} itens (${codes})`);
+    }
+  }
+
+  const currentProductLabel = labels.length > 0 ? labels.join(' | ') : 'Processando...';
+
+  // Atualizar status da estação para active e definir produto atual
+  await supabase
+    .from('stations')
+    .update({ 
+      status: 'active',
+      current_product: currentProductLabel,
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', data.stationId);
 
   return batchOperation as BatchOperation;
 }
@@ -201,6 +237,69 @@ export async function finishBatch(data: FinishBatchDTO): Promise<BatchOperation>
     } catch (error) {
       console.error('⚠️ Erro ao mover lote para próxima estação:', error);
       // Não bloqueia o fluxo, apenas loga o erro
+    }
+  }
+
+  // Verificar se há outros lotes ativos na estação
+  const { count } = await supabase
+    .from('batch_operations')
+    .select('id', { count: 'exact', head: true })
+    .eq('station_id', batch.station_id)
+    .eq('status', 'in-progress')
+    .neq('id', batch.id);
+  
+  // Se não houver outros lotes, voltar para idle
+  if (count === 0) {
+    await supabase
+      .from('stations')
+      .update({ 
+        status: 'idle',
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', batch.station_id);
+  } else {
+    // Se ainda há lotes, atualizar o label com os restantes
+    const remainingBatches = await getActiveBatches(batch.station_id);
+    const labels: string[] = [];
+    
+    for (const b of remainingBatches) {
+        const { data: items } = await supabase
+            .from('work_items')
+            .select('item_code')
+            .in('id', b.work_item_ids || []);
+        
+        if (items && items.length > 0) {
+            let machineLabel = '';
+            if (b.machine_id) {
+                const { data: machine } = await supabase.from('machines').select('name').eq('id', b.machine_id).single();
+                if (machine) machineLabel = `${machine.name}: `;
+            }
+            
+            const codes = items.map(i => i.item_code).join(', ');
+            labels.push(`${machineLabel}${items.length} itens (${codes})`);
+        }
+    }
+    const currentProductLabel = labels.length > 0 ? labels.join(' | ') : 'Processando...';
+    
+    await supabase.from('stations').update({ current_product: currentProductLabel }).eq('id', batch.station_id);
+  }
+
+  // Incrementar produção diária da estação (se não for para pular)
+  if (batch.work_item_ids && batch.work_item_ids.length > 0 && !data.skipStationUpdate) {
+    const { data: station } = await supabase
+      .from('stations')
+      .select('products_processed_today')
+      .eq('id', batch.station_id)
+      .single();
+    
+    if (station) {
+      await supabase
+        .from('stations')
+        .update({ 
+          products_processed_today: (station.products_processed_today || 0) + batch.work_item_ids.length,
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', batch.station_id);
     }
   }
 

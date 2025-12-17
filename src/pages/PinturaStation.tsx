@@ -169,7 +169,8 @@ export function PinturaStation() {
             
             // Finalizar Batch Global -> Move para Embalagem
             if (batchId) {
-                await api.batch.finish(batchId);
+                // ✅ PINTURA: Pular atualização de contador da estação pois logProduction já contabilizou
+                await api.batch.finish(batchId, { skipStationUpdate: true });
             }
             
             setStage('finished');

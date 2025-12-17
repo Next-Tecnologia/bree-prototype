@@ -558,7 +558,7 @@ export const api = {
     /**
      * Finaliza operação em lote
      */
-    finish: (id: string, data?: { operationType?: 'Secagem' | 'Impregnação' }) => 
+    finish: (id: string, data?: { operationType?: 'Secagem' | 'Impregnação'; skipStationUpdate?: boolean }) => 
       fetchAPI(`${API_URL}/api/batch/${id}/finish`, {
         method: 'POST',
         body: JSON.stringify(data || {}),

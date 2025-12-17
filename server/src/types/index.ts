@@ -298,6 +298,7 @@ export interface LogProductionDTO {
   status?: ProductionStatus;
   itemCode?: string;
   notes?: string;
+  skipSideEffects?: boolean; // Se true, não incrementa contador da estação nem move item (apenas loga)
 }
 
 /**
@@ -355,6 +356,7 @@ export interface StartBatchDTO {
 export interface FinishBatchDTO {
   batchId: string;
   operationType?: 'Secagem' | 'Impregnação';
+  skipStationUpdate?: boolean; // Se true, não incrementa contador da estação (usado na Pintura)
 }
 
 /**

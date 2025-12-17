@@ -46,7 +46,18 @@ export function Dashboard({
         api.alerts.getActive()
       ]);
 
-      setStations(stationsData);
+      // Transformar dados do backend (snake_case) para frontend (camelCase)
+      const transformedStations = stationsData.map((s: any) => ({
+        ...s,
+        currentProduct: s.current_product,
+        productsProcessedToday: s.products_processed_today,
+        queueCount: s.queue_count,
+        efficiency: s.efficiency_percentage,
+        bottleneck: s.is_bottleneck,
+        averageTime: s.average_time_seconds ? `${Math.round(s.average_time_seconds / 60)} min` : '-'
+      }));
+
+      setStations(transformedStations);
       setAlerts(alertsData);
       setLastUpdate(new Date());
     } catch (err) {

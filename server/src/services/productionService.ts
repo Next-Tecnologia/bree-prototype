@@ -293,20 +293,54 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
     throw new Error(`Erro ao criar log de produção: ${logError.message}`);
   }
   
-  // Se a ação for FINISH, incrementar contador do projeto
-  if (data.action === 'FINISH' && projectUuid) {
-    const { error: rpcError } = await supabase.rpc('increment_produced_coils', {
-      project_id: projectUuid,
-      increment: data.quantity || 1
-    });
-    
-    if (rpcError) {
-      console.warn('Aviso: Não foi possível incrementar contador do projeto:', rpcError.message);
+  // Se a ação for FINISH, incrementar contador do projeto e da estação
+  if (data.action === 'FINISH') {
+    if (projectUuid) {
+      const { error: rpcError } = await supabase.rpc('increment_produced_coils', {
+        project_id: projectUuid,
+        increment: data.quantity || 1
+      });
+      
+      if (rpcError) {
+        console.warn('Aviso: Não foi possível incrementar contador do projeto:', rpcError.message);
+      }
+    }
+
+    // Incrementar contador da estação (apenas se OK e se não for para pular efeitos colaterais)
+    if (data.status === 'OK' && !data.skipSideEffects) {
+      // Buscar valor atual para incrementar (race condition possível, mas aceitável para MVP)
+      // Idealmente seria RPC 'increment_station_production'
+      const { data: station } = await supabase
+        .from('stations')
+        .select('products_processed_today')
+        .eq('id', data.stationId)
+        .single();
+      
+      if (station) {
+        await supabase
+          .from('stations')
+          .update({ 
+            products_processed_today: (station.products_processed_today || 0) + (data.quantity || 1),
+            updated_at: new Date().toISOString()
+          })
+          .eq('id', data.stationId);
+      }
     }
   }
   
-  // ✅ MOVIMENTAÇÃO AUTOMÁTICA: Se finalizado com sucesso, mover para próxima estação
-  if (data.action === 'FINISH' && data.status === 'OK' && workItemId) {
+  // Atualizar status da estação para active sempre que houver um log (garante status correto para scanners)
+  if (data.action === 'FINISH' || data.action === 'START') {
+     await supabase
+        .from('stations')
+        .update({ 
+          status: 'active',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', data.stationId);
+  }
+  
+  // ✅ MOVIMENTAÇÃO AUTOMÁTICA: Se finalizado com sucesso, mover para próxima estação (se não for para pular)
+  if (data.action === 'FINISH' && data.status === 'OK' && workItemId && !data.skipSideEffects) {
     try {
       // Buscar dados do projeto para lógica condicional
       const projectData = await materialFlowService.getWorkItemProject(workItemId);
@@ -424,7 +458,7 @@ export async function registerAssembly(data: AssembleDTO): Promise<ProductionLog
             
         // 4. Criar Núcleo(s)
         const prefix = `${data.projectId}`;
-        const lastSeq = await getLastSequence(data.projectId, prefix);
+        const lastSeq = await getLastSequence(data.projectId, prefix, '/');
         let nextSeq = lastSeq + 1;
         
         let lastLog: any = null;
@@ -473,7 +507,26 @@ export async function registerAssembly(data: AssembleDTO): Promise<ProductionLog
                     })
                     .select()
                     .single();
+                
+                 // ✅ Incrementar contador de produção da estação
+                 if (data.stationId) {
+                    const { data: station } = await supabase
+                        .from('stations')
+                        .select('products_processed_today')
+                        .eq('id', data.stationId)
+                        .single();
                     
+                    if (station) {
+                        await supabase
+                        .from('stations')
+                        .update({ 
+                            products_processed_today: (station.products_processed_today || 0) + 1,
+                            updated_at: new Date().toISOString()
+                        })
+                        .eq('id', data.stationId);
+                    }
+                 }
+
                  lastLog = log;
                  
                  // Mover para próxima estação
@@ -776,7 +829,7 @@ async function getOldestItemInQueue(
  * Busca a última sequência de um padrão de item
  * Ex: Se último item é "BOB-0059", retorna 59
  */
-export async function getLastSequence(projectId: string, prefix: string): Promise<number> {
+export async function getLastSequence(projectId: string, prefix: string, separator: string = '-'): Promise<number> {
   try {
     // Extrair piNumber e item do formato "12345-01"
     const [piNumber, item] = projectId.split('-');
@@ -801,7 +854,7 @@ export async function getLastSequence(projectId: string, prefix: string): Promis
     
     // Buscar todos os work_items deste projeto com o padrão do prefix
     // Ex: prefix="BOB" busca items como "BOB-0001", "BOB-0059", etc
-    const pattern = `${prefix}-%`;
+    const pattern = `${prefix}${separator}%`;
     
     const { data: items, error: itemsError } = await supabase
       .from('work_items')
@@ -822,11 +875,20 @@ export async function getLastSequence(projectId: string, prefix: string): Promis
     
     // Extrair números de sequência de cada item
     // Ex: "BOB-0059" -> 59, "BOB-0100" -> 100
+    const searchStr = `${prefix}${separator}`;
+    
     const numbers = items
       .map(item => {
-        // Extrair último bloco de dígitos do item_code
-        const match = item.item_code.match(/(\d+)$/);
-        return match ? parseInt(match[1], 10) : 0;
+        // Verificar se começa com o prefixo exato
+        if (!item.item_code.startsWith(searchStr)) return 0;
+        
+        // Pegar o restante da string
+        const remainder = item.item_code.slice(searchStr.length);
+        
+        // Validar se o restante é estritamente numérico (ignora BOB-XXXX se estiver buscando apenas /XXXX)
+        if (!/^\d+$/.test(remainder)) return 0;
+        
+        return parseInt(remainder, 10);
       })
       .filter(n => !isNaN(n) && n > 0);
     

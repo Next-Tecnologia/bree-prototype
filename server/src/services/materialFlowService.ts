@@ -281,36 +281,99 @@ async function updateQueueCounts(
   toStation: string
 ): Promise<void> {
   try {
-    // Atualizar contador da estação de origem (decrementar)
+    // Atualizar contador da estação de origem
     if (fromStation && fromStation !== 'completed') {
-      const { data: fromQueue } = await supabase
-        .from('work_items')
-        .select('id', { count: 'exact' })
-        .eq('current_station_id', fromStation)
-        .eq('status', 'in-progress');
-      
-      await supabase
-        .from('stations')
-        .update({ queue_count: fromQueue?.length || 0 })
-        .eq('id', fromStation);
+      await updateStationQueueCount(fromStation);
     }
     
-    // Atualizar contador da estação de destino (incrementar)
+    // Atualizar contador da estação de destino
     if (toStation && toStation !== 'completed') {
-      const { data: toQueue } = await supabase
-        .from('work_items')
-        .select('id', { count: 'exact' })
-        .eq('current_station_id', toStation)
-        .eq('status', 'in-progress');
-      
-      await supabase
-        .from('stations')
-        .update({ queue_count: toQueue?.length || 0 })
-        .eq('id', toStation);
+      await updateStationQueueCount(toStation);
     }
-    
   } catch (error) {
     console.error('❌ Erro ao atualizar contadores de fila:', error);
+  }
+}
+
+/**
+ * Recalcula e atualiza o contador de fila de uma estação específica
+ * Implementa lógica personalizada para Montagem de Núcleo (Agrupa bobinas em núcleos)
+ * 
+ * @param stationId - ID da estação
+ */
+async function updateStationQueueCount(stationId: string): Promise<void> {
+  try {
+    // Caso especial: Montagem do Núcleo
+    // Deve exibir quantidade de NÚCLEOS possíveis, não de bobinas
+    if (stationId === 'montagem-nucleo') {
+      const { data: items } = await supabase
+        .from('work_items')
+        .select(`
+          id,
+          project_id,
+          project:project_id (
+            coils_per_capacitor
+          )
+        `)
+        .eq('current_station_id', stationId)
+        .eq('status', 'in-progress');
+      
+      if (!items || items.length === 0) {
+        await supabase
+          .from('stations')
+          .update({ queue_count: 0 })
+          .eq('id', stationId);
+        return;
+      }
+      
+      // Agrupar por projeto
+      const projectCounts = new Map<string, number>();
+      const projectCoilsNeeded = new Map<string, number>();
+      
+      items.forEach((item: any) => {
+        const projectId = item.project_id;
+        if (!projectId) return;
+        
+        // Contar bobinas deste projeto
+        const currentCount = projectCounts.get(projectId) || 0;
+        projectCounts.set(projectId, currentCount + 1);
+        
+        // Armazenar coils_per_capacitor (assumindo que é constante por projeto)
+        if (!projectCoilsNeeded.has(projectId) && item.project && item.project.coils_per_capacitor) {
+          projectCoilsNeeded.set(projectId, item.project.coils_per_capacitor);
+        }
+      });
+      
+      // Calcular total de núcleos
+      let totalNuclei = 0;
+      
+      projectCounts.forEach((count, projectId) => {
+        const needed = projectCoilsNeeded.get(projectId) || 1; // Default 1 para evitar divisão por zero
+        const nuclei = Math.floor(count / needed);
+        totalNuclei += nuclei;
+      });
+      
+      // Atualizar estação
+      await supabase
+        .from('stations')
+        .update({ queue_count: totalNuclei })
+        .eq('id', stationId);
+        
+    } else {
+      // Comportamento padrão: contar itens
+      const { count } = await supabase
+        .from('work_items')
+        .select('*', { count: 'exact', head: true })
+        .eq('current_station_id', stationId)
+        .eq('status', 'in-progress');
+      
+      await supabase
+        .from('stations')
+        .update({ queue_count: count || 0 })
+        .eq('id', stationId);
+    }
+  } catch (error) {
+    console.error(`❌ Erro ao atualizar fila da estação ${stationId}:`, error);
   }
 }
 
