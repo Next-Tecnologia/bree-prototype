@@ -10,6 +10,7 @@
 import { supabase } from '../config/supabase.js';
 import {
   Project,
+  APIProject,
   CreateProjectDTO,
   UpdateProjectDTO,
   ProjectProgress
@@ -18,7 +19,7 @@ import {
 /**
  * Transforma snake_case para camelCase
  */
-function transformProjectToCamelCase(project: any): Project {
+function transformProjectToCamelCase(project: any): APIProject {
   return {
     id: project.id,
     piNumber: project.pi_number,
@@ -38,7 +39,8 @@ function transformProjectToCamelCase(project: any): Project {
     targetDate: project.target_date ? new Date(project.target_date) : undefined,
     deliveryDate: project.delivery_date ? new Date(project.delivery_date) : undefined,
     status: project.status,
-    windingSpecs: project.winding_specs
+    windingSpecs: project.winding_specs,
+    stationTimes: project.station_times
   };
 }
 
@@ -51,7 +53,7 @@ function transformProjectToCamelCase(project: any): Project {
 export async function getAllProjects(filters?: {
   status?: string;
   customerName?: string;
-}): Promise<Project[]> {
+}): Promise<APIProject[]> {
   let query = supabase
     .from('projects')
     .select('*')
@@ -80,7 +82,7 @@ export async function getAllProjects(filters?: {
  * @param id - ID do projeto
  * @returns Projeto encontrado
  */
-export async function getProjectById(id: string): Promise<Project> {
+export async function getProjectById(id: string): Promise<APIProject> {
   const { data, error } = await supabase
     .from('projects')
     .select('*')
@@ -95,7 +97,7 @@ export async function getProjectById(id: string): Promise<Project> {
     throw new Error('Projeto não encontrado');
   }
   
-  return data as Project;
+  return transformProjectToCamelCase(data);
 }
 
 /**
@@ -104,7 +106,7 @@ export async function getProjectById(id: string): Promise<Project> {
  * @param data - Dados do projeto
  * @returns Projeto criado
  */
-export async function createProject(data: CreateProjectDTO): Promise<Project> {
+export async function createProject(data: CreateProjectDTO): Promise<APIProject> {
   // Validações
   if (!data.pi_number || !data.item) {
     throw new Error('PI e Item são obrigatórios');
@@ -148,7 +150,8 @@ export async function createProject(data: CreateProjectDTO): Promise<Project> {
       start_date: data.start_date,
       target_date: data.target_date,
       status: 'planned',
-      winding_specs: data.winding_specs
+      winding_specs: data.winding_specs,
+      station_times: data.station_times
     })
     .select()
     .single();
@@ -157,7 +160,7 @@ export async function createProject(data: CreateProjectDTO): Promise<Project> {
     throw new Error(`Erro ao criar projeto: ${error.message}`);
   }
   
-  return project as Project;
+  return transformProjectToCamelCase(project);
 }
 
 /**
@@ -167,7 +170,7 @@ export async function createProject(data: CreateProjectDTO): Promise<Project> {
  * @param data - Dados a atualizar
  * @returns Projeto atualizado
  */
-export async function updateProject(id: string, data: UpdateProjectDTO): Promise<Project> {
+export async function updateProject(id: string, data: UpdateProjectDTO): Promise<APIProject> {
   // Verificar se projeto existe
   await getProjectById(id);
   
@@ -181,6 +184,7 @@ export async function updateProject(id: string, data: UpdateProjectDTO): Promise
       target_date: data.target_date,
       status: data.status,
       winding_specs: data.winding_specs,
+      station_times: data.station_times,
       updated_at: new Date().toISOString()
     })
     .eq('id', id)
@@ -191,7 +195,7 @@ export async function updateProject(id: string, data: UpdateProjectDTO): Promise
     throw new Error(`Erro ao atualizar projeto: ${error.message}`);
   }
   
-  return project as Project;
+  return transformProjectToCamelCase(project);
 }
 
 /**
@@ -235,23 +239,23 @@ export async function getProjectProgress(id: string): Promise<ProjectProgress> {
   const project = await getProjectById(id);
   
   // Calcular percentual de conclusão
-  const completionPercentage = project.total_coils > 0
-    ? Math.round((project.produced_coils / project.total_coils) * 100)
+  const completionPercentage = project.totalCoils > 0
+    ? Math.round((project.producedCoils / project.totalCoils) * 100)
     : 0;
   
   // Calcular bobinas restantes
-  const coilsRemaining = project.total_coils - project.produced_coils;
+  const coilsRemaining = project.totalCoils - project.producedCoils;
   
   // Calcular capacitores completos
-  const coilsPerCapacitor = project.coils_per_capacitor || 6;
-  const capacitorsCompleted = Math.floor(project.produced_coils / coilsPerCapacitor);
-  const capacitorsTotal = Math.floor(project.total_coils / coilsPerCapacitor);
+  const coilsPerCapacitor = project.specifications.coilsPerCapacitor || 6;
+  const capacitorsCompleted = Math.floor(project.producedCoils / coilsPerCapacitor);
+  const capacitorsTotal = Math.floor(project.totalCoils / coilsPerCapacitor);
   
   // Estimar data de conclusão baseado na taxa de produção
   let estimatedCompletionDate: string | undefined;
   let isOnSchedule = true;
   
-  if (project.produced_coils > 0 && coilsRemaining > 0) {
+  if (project.producedCoils > 0 && coilsRemaining > 0) {
     // Buscar logs de produção para calcular taxa
     const { data: logs } = await supabase
       .from('production_logs')
@@ -268,7 +272,7 @@ export async function getProjectProgress(id: string): Promise<ProjectProgress> {
       
       if (elapsedHours > 0) {
         // Calcular taxa de produção (bobinas por hora)
-        const productionRate = project.produced_coils / elapsedHours;
+        const productionRate = project.producedCoils / elapsedHours;
         
         // Estimar horas restantes
         const hoursRemaining = coilsRemaining / productionRate;
@@ -279,8 +283,8 @@ export async function getProjectProgress(id: string): Promise<ProjectProgress> {
         estimatedCompletionDate = estimatedDate.toISOString();
         
         // Verificar se está no prazo
-        if (project.target_date) {
-          const targetDate = new Date(project.target_date);
+        if (project.targetDate) {
+          const targetDate = new Date(project.targetDate);
           isOnSchedule = estimatedDate <= targetDate;
         }
       }
@@ -303,7 +307,7 @@ export async function getProjectProgress(id: string): Promise<ProjectProgress> {
  * 
  * @returns Lista de projetos ativos
  */
-export async function getActiveProjects(): Promise<Project[]> {
+export async function getActiveProjects(): Promise<APIProject[]> {
   const { data, error } = await supabase
     .from('projects')
     .select('*')
@@ -323,7 +327,7 @@ export async function getActiveProjects(): Promise<Project[]> {
  * @param id - ID do projeto
  * @returns Projeto atualizado
  */
-export async function startProject(id: string): Promise<Project> {
+export async function startProject(id: string): Promise<APIProject> {
   const { data, error } = await supabase
     .from('projects')
     .update({
@@ -338,7 +342,7 @@ export async function startProject(id: string): Promise<Project> {
     throw new Error(`Erro ao iniciar projeto: ${error.message}`);
   }
   
-  return data as Project;
+  return transformProjectToCamelCase(data);
 }
 
 /**
@@ -347,7 +351,7 @@ export async function startProject(id: string): Promise<Project> {
  * @param id - ID do projeto
  * @returns Projeto atualizado
  */
-export async function completeProject(id: string): Promise<Project> {
+export async function completeProject(id: string): Promise<APIProject> {
   const { data, error } = await supabase
     .from('projects')
     .update({
@@ -362,5 +366,5 @@ export async function completeProject(id: string): Promise<Project> {
     throw new Error(`Erro ao finalizar projeto: ${error.message}`);
   }
   
-  return data as Project;
+  return transformProjectToCamelCase(data);
 }

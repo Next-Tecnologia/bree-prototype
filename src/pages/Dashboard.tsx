@@ -4,21 +4,25 @@ import { ProductionMetrics } from '../components/ProductionMetrics';
 import { ProductionTrendChart } from '../components/ProductionTrendChart';
 import { AlertsPanel } from '../components/AlertsPanel';
 import { MOCK_PROJECTS } from '../data/stations';
-import { Filter, X, Calendar, Search, SlidersHorizontal, AlertOctagon, RefreshCw } from 'lucide-react';
+import { Filter, X, Calendar, Search, SlidersHorizontal, AlertOctagon, RefreshCw, Plus } from 'lucide-react';
 import { api } from '../services/api';
 
 interface DashboardProps {
   onStationClick: (stationId: string) => void;
   onPlanningClick: () => void;
+  onRegisterProjectClick: () => void;
 }
 
 export function Dashboard({
   onStationClick,
-  onPlanningClick
+  onPlanningClick,
+  onRegisterProjectClick
 }: DashboardProps) {
   // Estados para dados da API
   const [stations, setStations] = useState<any[]>([]);
   const [alerts, setAlerts] = useState<any[]>([]);
+  const [metrics, setMetrics] = useState<any>(null);
+  const [trend, setTrend] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,20 +35,25 @@ export function Dashboard({
   const [viewMode, setViewMode] = useState<'grid' | 'bottlenecks'>('grid');
 
   // Função para buscar dados do backend
-  const fetchDashboardData = async (isManualRefresh = false) => {
+  const fetchDashboardData = async (isManualRefresh = false, isBackground = false) => {
     try {
       if (isManualRefresh) {
         setIsRefreshing(true);
-      } else {
+      } else if (!isBackground) {
         setIsLoading(true);
       }
       setError(null);
 
       // Buscar dados em paralelo
-      const [stationsData, alertsData] = await Promise.all([
+      const [stationsData, alertsData, metricsData, trendData] = await Promise.all([
         api.stations.getAll(),
-        api.alerts.getActive()
+        api.alerts.getActive(),
+        api.metrics.getDashboard(),
+        api.metrics.getTrend('day')
       ]);
+
+      setMetrics(metricsData);
+      setTrend(trendData);
 
       // Transformar dados do backend (snake_case) para frontend (camelCase)
       const transformedStations = stationsData.map((s: any) => ({
@@ -77,7 +86,7 @@ export function Dashboard({
   // Auto-refresh a cada 30 segundos
   useEffect(() => {
     const interval = setInterval(() => {
-      fetchDashboardData();
+      fetchDashboardData(false, true);
     }, 30000); // 30 segundos
 
     return () => clearInterval(interval);
@@ -148,6 +157,14 @@ export function Dashboard({
               <Calendar className="w-4 h-4" />
               Planejamento
             </button>
+
+             <button 
+               onClick={onRegisterProjectClick} 
+               className="bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] px-5 py-2.5 rounded-lg font-bold transition-all flex items-center gap-2 shadow-[0_0_15px_rgba(0,255,136,0.3)] hover:shadow-[0_0_20px_rgba(0,255,136,0.5)]"
+             >
+              <Plus className="w-5 h-5" />
+              Novo Projeto
+            </button>
           </div>
         </header>
 
@@ -184,10 +201,17 @@ export function Dashboard({
             {/* KPIs & Charts Section */}
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-6">
               <div className="space-y-6">
-                <ProductionMetrics />
+                <ProductionMetrics 
+                  metrics={metrics} 
+                  wipCount={metrics?.wipCount || 0}
+                  loading={isLoading}
+                />
               </div>
               <div>
-                <ProductionTrendChart />
+                <ProductionTrendChart 
+                  trend={trend} 
+                  loading={isLoading}
+                />
               </div>
             </div>
           </>

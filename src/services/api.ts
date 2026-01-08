@@ -722,6 +722,36 @@ export const api = {
         method: 'POST',
       }),
   },
+
+  /**
+   * MÓDULO: PRODUTOS
+   * Gerenciamento de dados mestres de produtos
+   */
+  products: {
+    /**
+     * Busca produto pelo código
+     */
+    getByCode: (code: string) => 
+      fetchAPI(`${API_URL}/api/products/${code}`),
+
+    /**
+     * Lista todos os produtos
+     */
+    getAll: () => 
+      fetchAPI(`${API_URL}/api/products`),
+  },
+
+  /**
+   * MÓDULO: MATERIAIS
+   * Gerenciamento de materiais e componentes
+   */
+  materials: {
+    /**
+     * Lista todos os materiais, opcionalmente filtrados por categoria
+     */
+    getAll: (category?: string) => 
+      fetchAPI(`${API_URL}/api/materials${buildQueryParams({ category })}`),
+  },
 };
 
 /**

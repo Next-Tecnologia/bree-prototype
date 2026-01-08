@@ -49,8 +49,35 @@ export interface Project {
   delivery_date?: string;
   status: ProjectStatus;
   winding_specs?: WindingSpecs;
+  station_times?: StationTime[];
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * Projeto de Produção (API / Frontend format)
+ */
+export interface APIProject {
+  id: string;
+  piNumber: string;
+  item: string;
+  customerName: string;
+  model: string;
+  totalCoils: number;
+  producedCoils: number;
+  coilsWithFuseLink: number;
+  specifications: {
+    voltage?: string;
+    capacitance?: string;
+    coilsPerCapacitor?: number;
+    hasFuseLink: boolean;
+  };
+  startDate: Date;
+  targetDate?: Date;
+  deliveryDate?: Date;
+  status: ProjectStatus;
+  windingSpecs?: WindingSpecs;
+  stationTimes?: StationTime[];
 }
 
 /**
@@ -217,30 +244,119 @@ export interface Alert {
 // TIPOS AUXILIARES
 // ============================================
 
+export interface StationTime {
+  stationId: string;
+  stationName: string;
+  timePerUnit: number; // minutes per unit
+  setupTime?: number; // minutes
+}
+
 /**
  * Especificações de Bobinagem
  */
 export interface WindingSpecs {
+  // General
   aluminumLength: string;
+  coilLength: string;
   axisDiameter: string;
-  materialDisposition: MaterialLayer[];
+  turns: string;
+  doubleMargin: string;
+  spaceFactor: string;
+  coilCount: string;
   materialObservation: string;
-  sectionFeatures: {
+  
+  // Material
+  materialDisposition: MaterialLayer[];
+  
+  // Dimensions
+  dimensions: {
+    image: string;
+    quotas: Record<string, string>;
+  };
+
+  // Technical Info
+  technicalFeatures: {
+    power: string;
+    voltage: string;
+    current: string;
+    capacitance: string;
+    type: string;
+    frequency: string;
+    nbi: string;
+    
+    // Ranges
+    capacitanceRangeMin: string;
+    capacitanceRangeMax: string;
+    dryCapacitanceRangeMin: string;
+    dryCapacitanceRangeMax: string;
+    impregnatedCapacitanceRangeMin: string;
+    impregnatedCapacitanceRangeMax: string;
+    
+    // Phase Info
+    phases: string;
+    isThreePhase: string;
+    connectionType: string;
+    
+    // Technical Coils/Box
+    wrappingCoils: string;
+    seriesCoils: string;
+    parallelCoils: string;
+    boxHeight: string;
+    boxWidth: string;
+    boxDepth: string;
+  };
+
+  // Components
+  components: {
+    fuseLinkModel: string;
+    hasLateralResistor: string;
+    resistorType: string;
+    resistorSeries: string;
+    resistorParallel: string;
+    braidModel: string;
+    
+    // Bushings
+    bushingType1: string;
+    bushingQty1: number;
+    bushingType2: string;
+    bushingQty2: number;
+  };
+
+  // Assembly Info
+  assemblyFeatures: {
+    // Core
+    assemblyDrawing: string;
+    coreSeriesCoils: string;
+    coreParallelCoils: string;
+    sidePlate: string;
+    
+    // Aluminum Welding
+    weldingSeriesCoils: string;
+    weldingParallelCoils: string;
+    weldingConnectionType: string;
+    weldingPaths: string;
+    
+    // Capacitor Assembly
+    boxDimensions: string;
+    capacitorWeight: string;
+    handleHeight: string;
+    wrappingCoils: string;
+    sideWedge: string;
+  };
+
+  // Legacy Support (Optional)
+  sectionFeatures?: {
     voltsPerSection: string;
     dryCapacitance: string;
     spaceFactor: string;
     turns: string;
     frequency: string;
   };
-  appliedVoltageTest: {
+  appliedVoltageTest?: {
     dcVoltage5s: string;
     maxThickness: string;
   };
-  dimensions: {
-    image: string;
-    quotas: Record<string, string>;
-  };
-  coreFeatures: {
+  coreFeatures?: {
     assemblyDrawing: string;
     seriesGroups: string;
     parallelGroups: string;
@@ -248,7 +364,7 @@ export interface WindingSpecs {
     sideWedge: string;
     sidePlate: string;
   };
-  capacitorFeatures: {
+  capacitorFeatures?: {
     type: string;
     power: string;
     voltage: string;
@@ -391,6 +507,7 @@ export interface CreateProjectDTO {
   start_date: string;
   target_date?: string;
   winding_specs?: WindingSpecs;
+  station_times?: StationTime[];
 }
 
 /**
@@ -403,6 +520,7 @@ export interface UpdateProjectDTO {
   target_date?: string;
   status?: ProjectStatus;
   winding_specs?: WindingSpecs;
+  station_times?: StationTime[];
 }
 
 // ============================================
@@ -467,7 +585,7 @@ export interface OEECalculation {
  * Progresso do Projeto
  */
 export interface ProjectProgress {
-  project: Project;
+  project: APIProject;
   completionPercentage: number;
   coilsRemaining: number;
   capacitorsCompleted: number;

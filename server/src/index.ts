@@ -34,6 +34,8 @@ import metricsRouter from './routes/metrics.js';
 import alertsRouter from './routes/alerts.js';
 import batchRouter from './routes/batch.js';
 import documentsRouter from './routes/documents.js';
+import productsRouter from './routes/products.js';
+import materialsRouter from './routes/materials.js';
 
 // Carrega variáveis de ambiente
 dotenv.config();
@@ -99,6 +101,8 @@ app.use('/api/batch', batchRouter);
 app.use('/api/metrics', metricsRouter);
 app.use('/api/alerts', alertsRouter);
 app.use('/api/documents', documentsRouter);
+app.use('/api/products', productsRouter);
+app.use('/api/materials', materialsRouter);
 
 // Rota 404 - Não encontrado
 app.use((req: Request, res: Response) => {

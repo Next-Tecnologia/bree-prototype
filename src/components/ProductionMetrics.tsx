@@ -1,32 +1,34 @@
 import React from 'react';
 import { Activity, Target, Layers, BarChart3, TrendingUp, AlertTriangle } from 'lucide-react';
-import { STATIONS } from '../data/stations';
 import { MetricCard } from './MetricCard';
 
-export function ProductionMetrics() {
-  // Calculations (Mocked Logic for Lean/Six Sigma Indicators)
-  
-  // 1. Throughput (Output)
-  const totalProcessed = STATIONS.reduce((sum, s) => sum + s.productsProcessedToday, 0);
-  
-  // 2. Efficiency (Average of all stations)
-  const avgEfficiency = Math.round(STATIONS.reduce((sum, s) => sum + (s.efficiency || 0), 0) / STATIONS.length);
-  
-  // 3. WIP (Work In Process) - Estimate based on active stations + queues
-  const activeStations = STATIONS.filter(s => s.status === 'active').length;
-  const queueTotal = STATIONS.reduce((sum, s) => sum + (s.queueCount || 0), 0);
-  const wipEstimate = activeStations + queueTotal + 42; // Base baseline
-  
-  // 4. OEE Calculation (Simplified)
-  // Availability (Time Running / Total Time) - assumed 95% for demo
-  // Performance (Actual Output / Target Output) - mapped to efficiency
-  // Quality (Good Units / Total Units) - assumed 98%
-  const oee = Math.round((0.95 * (avgEfficiency / 100) * 0.98) * 100);
+interface ProductionMetricsProps {
+  metrics: {
+    averageOEE: number;
+    ftt: number;
+    totalProduction: number;
+    activeStations: number;
+  } | null;
+  wipCount: number;
+  loading?: boolean;
+}
 
-  // 5. FTT (First Time Through)
-  // Inverse of bottleneck/problems
-  const bottlenecks = STATIONS.filter(s => s.bottleneck).length;
-  const ftt = Math.round(100 - (bottlenecks * 2.5) - 1.5); // Mock algo
+export function ProductionMetrics({ metrics, wipCount, loading = false }: ProductionMetricsProps) {
+  if (loading || !metrics) {
+    return (
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 h-full">
+        {[1, 2, 3, 4].map(i => (
+          <div key={i} className="bg-[#1e1e1e] p-6 rounded-2xl border border-[#333] animate-pulse h-32"></div>
+        ))}
+      </div>
+    );
+  }
+
+  const { averageOEE, ftt, totalProduction } = metrics;
+  
+  // Arredondar valores
+  const oee = Math.round(averageOEE || 0);
+  const fttValue = Math.round(ftt || 0);
 
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-6 h-full">
@@ -36,8 +38,8 @@ export function ProductionMetrics() {
         title="OEE Global"
         value={`${oee}%`}
         trend={oee >= 85 ? 'up' : 'down'}
-        trendValue={oee >= 85 ? '+2.1%' : '-1.4%'}
-        trendLabel="vs meta (85%)"
+        trendValue={oee >= 85 ? 'Meta' : 'Abaixo'}
+        trendLabel="Meta: 85%"
         icon={<Activity className="w-5 h-5" />}
         color={oee >= 85 ? 'green' : oee >= 60 ? 'yellow' : 'red'}
       />
@@ -45,16 +47,16 @@ export function ProductionMetrics() {
       {/* FTT - Quality Metric */}
       <MetricCard
         title="FTT (Qualidade)"
-        value={`${ftt}%`}
+        value={`${fttValue}%`}
         subtext="Peças sem retrabalho"
         icon={<Target className="w-5 h-5" />}
-        color={ftt >= 95 ? 'blue' : 'yellow'}
+        color={fttValue >= 95 ? 'blue' : 'yellow'}
       />
 
       {/* WIP - Flow Metric */}
       <MetricCard
         title="WIP (Em Processo)"
-        value={wipEstimate}
+        value={wipCount}
         subtext="Unidades na linha"
         trend="neutral"
         trendValue="Estável"
@@ -65,10 +67,10 @@ export function ProductionMetrics() {
       {/* Throughput - Output Metric */}
       <MetricCard
         title="Produção Hoje"
-        value={totalProcessed}
+        value={totalProduction}
         trend="up"
-        trendValue="+12%"
-        trendLabel="vs ontem"
+        trendValue="Hoje"
+        trendLabel=""
         icon={<BarChart3 className="w-5 h-5" />}
         color="green"
       />
