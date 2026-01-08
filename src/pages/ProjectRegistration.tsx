@@ -449,9 +449,9 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
           isThreePhase: formData.capacitorTrifasico,
           connectionType: formData.tipoLigacaoTecnica,
           
-          wrappingCoils: formData.bobinasEnvoltorias,
-          seriesCoils: formData.bobinasSerieTecnica,
-          parallelCoils: formData.bobinasParaleloTecnica,
+          wrappingCoils: formData.bobinasEnvolventes,
+          seriesCoils: formData.bobinasSerie,
+          parallelCoils: formData.bobinasParalelo,
           boxHeight: formData.caixaAltura,
           boxWidth: formData.caixaLargura,
           boxDepth: formData.caixaProfundidade
@@ -479,7 +479,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
           weldingParallelCoils: formData.soldaBobinasParalelo,
           weldingConnectionType: formData.tipoLigacao,
           weldingPaths: formData.caminhosSolda,
-          boxDimensions: formData.caixa,
+          boxDimensions: `${formData.caixaAltura} x ${formData.caixaLargura} x ${formData.caixaProfundidade}`,
           capacitorWeight: formData.pesoCapacitor,
           handleHeight: formData.alturaAlca,
           wrappingCoils: formData.bobinasEnvolventes,
@@ -501,10 +501,10 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         item: formData.piItem.split('-')[1] || '01',
         customer_name: formData.cliente,
         model: formData.codigoCapacitor || 'Custom',
-        total_coils: parseInt(formData.quantidadeProgramada) || 0,
+        total_coils: (parseInt(formData.quantidadeProgramada) || 0) * (parseInt(formData.quantidadeBobinas) || 0),
         voltage: formData.tensao,
         capacitance: formData.capacitancia,
-        coils_per_capacitor: 6,
+        coils_per_capacitor: parseInt(formData.quantidadeBobinas) || 0,
         has_fuse_link: formData.modeloEloFusivel ? true : false,
         start_date: new Date().toISOString(),
         target_date: formData.prazoProgramado ? new Date(formData.prazoProgramado).toISOString() : undefined,
@@ -813,73 +813,6 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                   )}
                 </div>
 
-                {/* Box Details */}
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <InputGroup label="Caixa Altura">
-                    <Input placeholder="600" value={formData.caixaAltura} onChange={e => handleInputChange('caixaAltura', e.target.value)} />
-                  </InputGroup>
-                  <InputGroup label="Caixa Largura">
-                    <Input placeholder="343" value={formData.caixaLargura} onChange={e => handleInputChange('caixaLargura', e.target.value)} />
-                  </InputGroup>
-                  <InputGroup label="Caixa Profundidade">
-                    <Input placeholder="203" value={formData.caixaProfundidade} onChange={e => handleInputChange('caixaProfundidade', e.target.value)} />
-                  </InputGroup>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-6 border-t border-[#333] pt-6">
-                  <InputGroup label="Bobinas Envoltórias">
-                    <Input placeholder="Ex: 11" value={formData.bobinasEnvoltorias} onChange={e => handleInputChange('bobinasEnvoltorias', e.target.value)} />
-                  </InputGroup>
-                  <InputGroup label="Bobinas Série (Técnico)">
-                    <Input type="number" placeholder="3" value={formData.bobinasSerieTecnica} onChange={e => handleInputChange('bobinasSerieTecnica', e.target.value)} />
-                  </InputGroup>
-                  <InputGroup label="Bobinas Paralelo (Técnico)">
-                    <Input type="number" placeholder="2" value={formData.bobinasParaleloTecnica} onChange={e => handleInputChange('bobinasParaleloTecnica', e.target.value)} />
-                  </InputGroup>
-                </div>
-
-                {/* Bushings Table */}
-                <div className="bg-[#121212] rounded-xl border border-[#333] overflow-hidden mt-6">
-                  <div className="p-4 bg-[#1a1a1a] border-b border-[#333] flex justify-between items-center">
-                    <h3 className="text-white font-bold text-sm uppercase tracking-wide">Buchas</h3>
-                    <button type="button" onClick={addBuchaRow} className="text-[#00ff88] hover:text-[#00dd77] text-xs font-bold uppercase flex items-center gap-1">
-                      <Plus className="w-3 h-3" /> Adicionar
-                    </button>
-                  </div>
-                  <table className="w-full text-sm">
-                    <thead>
-                      <tr className="border-b border-[#333] text-[#666]">
-                        <th className="py-3 px-4 text-left font-medium w-16">#</th>
-                        <th className="py-3 px-4 text-left font-medium">Tipo</th>
-                        <th className="py-3 px-4 text-left font-medium">Quantidade</th>
-                        <th className="py-3 px-4 w-10"></th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {buchaRows.map((row, index) => (
-                        <tr key={row.id} className="border-b border-[#333] last:border-0 hover:bg-[#1a1a1a]/50">
-                          <td className="py-2 px-4 text-[#888] font-mono">{index + 1}</td>
-                          <td className="py-2 px-4">
-                            <Select 
-                              value={row.tipo} 
-                              onChange={e => handleBuchaChange(row.id, 'tipo', e.target.value)}
-                              className="!py-1 !px-2 !bg-[#1a1a1a] !border-transparent focus:!border-[#00ff88]"
-                            >
-                                <option value="">Selecione...</option>
-                                {dbBushings.map(b => <option key={b.id} value={b.code}>{b.code} - {b.description}</option>)}
-                            </Select>
-                          </td>
-                          <td className="py-2 px-4">
-                            <input type="number" className="w-full bg-[#1a1a1a] rounded px-2 py-1 text-white border border-[#333] focus:border-[#00ff88] outline-none" placeholder="0" value={row.quantidade} onChange={e => handleBuchaChange(row.id, 'quantidade', e.target.value)} />
-                          </td>
-                          <td className="py-2 px-4 text-center">
-                            <button type="button" onClick={() => removeBuchaRow(row.id)} className="text-[#666] hover:text-[#ff4444] transition-colors"><Trash2 className="w-4 h-4" /></button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
               </div>
             )}
 
@@ -1053,6 +986,49 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                     </InputGroup>
                   </div>
                 </div>
+                  
+                {/* Bushings Table */}
+                <div className="bg-[#121212] rounded-xl border border-[#333] overflow-hidden mt-6">
+                  <div className="p-4 bg-[#1a1a1a] border-b border-[#333] flex justify-between items-center">
+                    <h3 className="text-[#00ff88] font-bold text-sm uppercase tracking-wide">Buchas</h3>
+                    <button type="button" onClick={addBuchaRow} className="text-[#00ff88] hover:text-[#00dd77] text-xs font-bold uppercase flex items-center gap-1">
+                      <Plus className="w-3 h-3" /> Adicionar
+                    </button>
+                  </div>
+                  <table className="w-full text-sm">
+                    <thead>
+                      <tr className="border-b border-[#333] text-[#666]">
+                        <th className="py-3 px-4 text-left font-medium w-16">#</th>
+                        <th className="py-3 px-4 text-left font-medium">Tipo</th>
+                        <th className="py-3 px-4 text-left font-medium">Quantidade</th>
+                        <th className="py-3 px-4 w-10"></th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {buchaRows.map((row, index) => (
+                        <tr key={row.id} className="border-b border-[#333] last:border-0 hover:bg-[#1a1a1a]/50">
+                          <td className="py-2 px-4 text-[#888] font-mono">{index + 1}</td>
+                          <td className="py-2 px-4">
+                            <Select 
+                              value={row.tipo} 
+                              onChange={e => handleBuchaChange(row.id, 'tipo', e.target.value)}
+                              className="!py-1 !px-2 !bg-[#1a1a1a] !border-transparent focus:!border-[#00ff88]"
+                            >
+                                <option value="">Selecione...</option>
+                                {dbBushings.map(b => <option key={b.id} value={b.code}>{b.code} - {b.description}</option>)}
+                            </Select>
+                          </td>
+                          <td className="py-2 px-4">
+                            <input type="number" className="w-full bg-[#1a1a1a] rounded px-2 py-1 text-white border border-[#333] focus:border-[#00ff88] outline-none" placeholder="0" value={row.quantidade} onChange={e => handleBuchaChange(row.id, 'quantidade', e.target.value)} />
+                          </td>
+                          <td className="py-2 px-4 text-center">
+                            <button type="button" onClick={() => removeBuchaRow(row.id)} className="text-[#666] hover:text-[#ff4444] transition-colors"><Trash2 className="w-4 h-4" /></button>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
 
                 {/* Solda */}
                 <div className="bg-[#121212] p-6 rounded-xl border border-[#333] space-y-6">
@@ -1080,9 +1056,17 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                 <div className="bg-[#121212] p-6 rounded-xl border border-[#333] space-y-6">
                   <h3 className="text-[#00ff88] text-sm font-bold uppercase tracking-wide">Montagem Final</h3>
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                    <InputGroup label="Caixa Final (A x L x P)">
-                      <Input value={formData.caixa} onChange={e => handleInputChange('caixa', e.target.value)} />
+                    <InputGroup label="Caixa Altura">
+                      <Input placeholder="600" value={formData.caixaAltura} onChange={e => handleInputChange('caixaAltura', e.target.value)} />
                     </InputGroup>
+                    <InputGroup label="Caixa Largura">
+                      <Input placeholder="343" value={formData.caixaLargura} onChange={e => handleInputChange('caixaLargura', e.target.value)} />
+                    </InputGroup>
+                    <InputGroup label="Caixa Profundidade">
+                      <Input placeholder="203" value={formData.caixaProfundidade} onChange={e => handleInputChange('caixaProfundidade', e.target.value)} />
+                    </InputGroup>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <InputGroup label="Peso (kg)">
                       <Input value={formData.pesoCapacitor} onChange={e => handleInputChange('pesoCapacitor', e.target.value)} />
                     </InputGroup>
