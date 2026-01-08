@@ -8,8 +8,8 @@
     "dev": "tsx watch src/index.ts",
     "build": "tsc",
     "start": "node dist/index.js",
-    "migrate": "node --loader tsx scripts/migrate.ts",
-    "seed": "node --loader tsx scripts/seed.ts",
+    "migrate": "node --import tsx scripts/migrate.ts",
+    "seed": "node --import tsx scripts/seed.ts",
     "lint": "eslint src --ext .ts"
   },
   "keywords": [

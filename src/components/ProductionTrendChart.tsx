@@ -2,35 +2,44 @@ import React from 'react';
 import { AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer } from 'recharts';
 import { TrendingUp } from 'lucide-react';
 
-// Generate 30 days of mock data
-const generateData = () => {
-  const data = [];
-  const today = new Date();
-  for (let i = 29; i >= 0; i--) {
-    const date = new Date(today);
-    date.setDate(date.getDate() - i);
+interface TrendData {
+  date: string;
+  production: number;
+  defects: number;
+  oee: number;
+}
+
+interface ProductionTrendChartProps {
+  trend: TrendData[];
+  loading?: boolean;
+}
+
+export function ProductionTrendChart({ trend, loading = false }: ProductionTrendChartProps) {
+  // Processar dados para o gráfico
+  const chartData = (trend || []).map(item => {
+    const date = new Date(item.date);
     const day = date.getDate();
-    const month = date.toLocaleString('default', { month: 'short' });
+    const month = date.toLocaleString('pt-BR', { month: 'short' });
     
-    // Simulate some realistic production data
-    const isWeekend = date.getDay() === 0 || date.getDay() === 6;
-    const baseMeta = 350;
-    const meta = isWeekend ? (date.getDay() === 6 ? 150 : 0) : baseMeta;
-    const variation = Math.random() * 100 - 50;
-    const producao = isWeekend ? (date.getDay() === 6 ? 120 + variation/2 : 0) : Math.max(0, Math.min(400, baseMeta + variation));
+    // Meta fixa de exemplo (poderia vir do backend)
+    const meta = 60; 
 
-    data.push({
+    return {
       name: `${day}/${month}`,
-      producao: Math.round(producao),
+      producao: item.production,
       meta: meta
-    });
+    };
+  });
+
+  if (loading) {
+    return (
+      <div className="bg-[#1e1e1e] p-6 rounded-2xl border border-[#333] shadow-sm h-full animate-pulse">
+        <div className="h-6 w-1/3 bg-[#333] mb-6 rounded"></div>
+        <div className="h-[200px] w-full bg-[#333] rounded"></div>
+      </div>
+    );
   }
-  return data;
-};
 
-const data = generateData();
-
-export function ProductionTrendChart() {
   return (
     <div className="bg-[#1e1e1e] p-6 rounded-2xl border border-[#333] shadow-sm h-full">
       <div className="flex items-center justify-between mb-6">
@@ -55,7 +64,7 @@ export function ProductionTrendChart() {
 
       <div className="h-[200px] w-full">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={data} margin={{ top: 5, right: 0, left: -20, bottom: 0 }}>
+          <AreaChart data={chartData} margin={{ top: 5, right: 0, left: -20, bottom: 0 }}>
             <defs>
               <linearGradient id="colorProducao" x1="0" y1="0" x2="0" y2="1">
                 <stop offset="5%" stopColor="#00ff88" stopOpacity={0.2}/>
@@ -69,7 +78,7 @@ export function ProductionTrendChart() {
               fontSize={10} 
               tickLine={false} 
               axisLine={false} 
-              interval={4}
+              interval="preserveStartEnd"
             />
             <YAxis 
               stroke="#666" 

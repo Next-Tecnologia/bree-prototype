@@ -17,28 +17,108 @@ export interface MaterialLayer {
 }
 
 export interface WindingSpecs {
+  // General
   aluminumLength: string;
+  coilLength: string;
   axisDiameter: string;
-  materialDisposition: MaterialLayer[];
+  turns: string;
+  doubleMargin: string;
+  spaceFactor: string;
+  coilCount: string;
   materialObservation: string;
-  sectionFeatures: {
+  
+  // Material
+  materialDisposition: MaterialLayer[];
+  
+  // Dimensions
+  dimensions: {
+    image: string;
+    quotas: Record<string, string>;
+  };
+
+  // Technical Info
+  technicalFeatures: {
+    power: string;
+    voltage: string;
+    current: string;
+    capacitance: string;
+    type: string;
+    frequency: string;
+    nbi: string;
+    
+    // Ranges
+    capacitanceRangeMin: string;
+    capacitanceRangeMax: string;
+    dryCapacitanceRangeMin: string;
+    dryCapacitanceRangeMax: string;
+    impregnatedCapacitanceRangeMin: string;
+    impregnatedCapacitanceRangeMax: string;
+    
+    // Phase Info
+    phases: string;
+    isThreePhase: string;
+    connectionType: string;
+    
+    // Technical Coils/Box
+    wrappingCoils: string;
+    seriesCoils: string;
+    parallelCoils: string;
+    boxHeight: string;
+    boxWidth: string;
+    boxDepth: string;
+  };
+
+  // Components
+  components: {
+    fuseLinkModel: string;
+    hasLateralResistor: string;
+    resistorType: string;
+    resistorSeries: string;
+    resistorParallel: string;
+    braidModel: string;
+    
+    // Bushings
+    bushingType1: string;
+    bushingQty1: number;
+    bushingType2: string;
+    bushingQty2: number;
+  };
+
+  // Assembly Info
+  assemblyFeatures: {
+    // Core
+    assemblyDrawing: string;
+    coreSeriesCoils: string;
+    coreParallelCoils: string;
+    sidePlate: string;
+    
+    // Aluminum Welding
+    weldingSeriesCoils: string;
+    weldingParallelCoils: string;
+    weldingConnectionType: string;
+    weldingPaths: string;
+    
+    // Capacitor Assembly
+    boxDimensions: string;
+    capacitorWeight: string;
+    handleHeight: string;
+    wrappingCoils: string;
+    sideWedge: string;
+  };
+
+  // Legacy Support (Optional)
+  sectionFeatures?: {
     voltsPerSection: string;
     dryCapacitance: string;
     spaceFactor: string;
     turns: string;
     frequency: string;
   };
-  appliedVoltageTest: {
+  appliedVoltageTest?: {
     dcVoltage5s: string;
     maxThickness: string;
   };
-  dimensions: {
-    image: string;
-    quotas: {
-      [key: string]: string;
-    };
-  };
-  coreFeatures: {
+  coreFeatures?: {
     assemblyDrawing: string;
     seriesGroups: string;
     parallelGroups: string;
@@ -46,7 +126,7 @@ export interface WindingSpecs {
     sideWedge: string;
     sidePlate: string;
   };
-  capacitorFeatures: {
+  capacitorFeatures?: {
     type: string;
     power: string;
     voltage: string;

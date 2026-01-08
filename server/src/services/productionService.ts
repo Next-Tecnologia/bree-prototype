@@ -21,6 +21,7 @@ import {
   DowntimeEvent
 } from '../types/index.js';
 import * as materialFlowService from './materialFlowService.js';
+import * as qualityService from './qualityService.js';
 
 /**
  * Atualiza o heartbeat de uma sessão ativa
@@ -337,6 +338,31 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
           updated_at: new Date().toISOString()
         })
         .eq('id', data.stationId);
+  }
+  
+  // ✅ REGISTRAR QUALITY_RECORD: Se é estação de teste, criar registro de qualidade
+  const testStations = ['teste-seco', 'laboratorio'];
+  if (data.action === 'FINISH' && testStations.includes(data.stationId) && workItemId && data.operatorId) {
+    try {
+      console.log(`📊 Criando registro de qualidade para ${data.itemCode}...`);
+      
+      await qualityService.registerTest({
+        workItemId,
+        stationId: data.stationId,
+        operatorId: data.operatorId,
+        result: data.status === 'OK' ? 'approved' : 'rejected',
+        failureType: data.status === 'NOK' ? (data.notes || 'Não especificado') : undefined,
+        severity: data.status === 'NOK' ? 'medium' : undefined,
+        actionTaken: data.status === 'NOK' ? 'rework' : undefined,
+        canRecover: data.status === 'NOK' ? true : undefined,
+        notes: data.notes
+      });
+      
+      console.log(`✅ Registro de qualidade criado: ${data.status === 'OK' ? 'APROVADO' : 'REPROVADO'}`);
+    } catch (qualityError: any) {
+      console.error('⚠️ Erro ao criar registro de qualidade:', qualityError);
+      // Não bloqueia o fluxo - apenas loga o erro
+    }
   }
   
   // ✅ MOVIMENTAÇÃO AUTOMÁTICA: Se finalizado com sucesso, mover para próxima estação (se não for para pular)

@@ -18,6 +18,7 @@ import { LaboratorioStationV2 } from './pages/LaboratorioStation';
 import { PinturaStation } from './pages/PinturaStation';
 import { EmbalagemStation } from './pages/EmbalagemStation';
 import { ProductionPlanning } from './pages/ProductionPlanning';
+import { ProjectRegistration } from './pages/ProjectRegistration';
 
 // Wrapper components to handle navigation props
 const StationWrapper = ({ Component, ...props }: { Component: React.ComponentType<any> } & any) => {
@@ -73,8 +74,9 @@ export function App() {
   return (
     <div className="w-full min-h-screen">
       <Routes>
-        <Route path="/" element={<Dashboard onStationClick={handleStationClick} onPlanningClick={() => navigate('/planning')} />} />
+        <Route path="/" element={<Dashboard onStationClick={handleStationClick} onPlanningClick={() => navigate('/planning')} onRegisterProjectClick={() => navigate('/register-project')} />} />
         <Route path="/planning" element={<StationWrapper Component={ProductionPlanning} />} />
+        <Route path="/register-project" element={<StationWrapper Component={ProjectRegistration} />} />
         
         {/* Specific Stations */}
         <Route path="/bobinagem" element={<StationWrapper Component={BobinagemStationV2} />} />

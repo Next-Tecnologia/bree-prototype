@@ -258,7 +258,7 @@ export async function autoDetectQualityIssues(): Promise<Alert[]> {
     
     stats.total++;
     
-    if (record.result === 'failed') {
+    if (record.result === 'rejected') {
       stats.failed++;
       
       if (record.defect_type) {

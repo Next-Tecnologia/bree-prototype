@@ -28,6 +28,7 @@ interface MetricsFilters {
  */
 interface DashboardMetrics {
   totalProduction: number;
+  wipCount: number;
   totalDefects: number;
   averageOEE: number;
   ftt: number;
@@ -85,10 +86,12 @@ interface ProductionTrend {
 export async function getDashboardMetrics(filters: MetricsFilters = {}): Promise<DashboardMetrics> {
   const { startDate, endDate } = filters;
   
-  // Total de produção
+  // Total de produção (Saída da Pintura)
   let productionQuery = supabase
     .from('production_logs')
-    .select('quantity', { count: 'exact' });
+    .select('quantity', { count: 'exact' })
+    .eq('station_id', 'pintura') // ✅ Apenas saída da pintura
+    .eq('action', 'FINISH');
   
   if (startDate) productionQuery = productionQuery.gte('created_at', startDate);
   if (endDate) productionQuery = productionQuery.lte('created_at', endDate);
@@ -100,12 +103,15 @@ export async function getDashboardMetrics(filters: MetricsFilters = {}): Promise
   }
   
   const totalProduction = productionData?.reduce((sum, log: any) => sum + (log.quantity || 0), 0) || 0;
+
+  // Calcular WIP Ajustado
+  const wipCount = await calculateAdjustedWIP(filters);
   
   // Total de defeitos
   let defectsQuery = supabase
     .from('quality_records')
     .select('*', { count: 'exact' })
-    .eq('result', 'failed');
+    .eq('result', 'rejected');
   
   if (startDate) defectsQuery = defectsQuery.gte('created_at', startDate);
   if (endDate) defectsQuery = defectsQuery.lte('created_at', endDate);
@@ -152,6 +158,7 @@ export async function getDashboardMetrics(filters: MetricsFilters = {}): Promise
   
   return {
     totalProduction,
+    wipCount,
     totalDefects: totalDefects || 0,
     averageOEE: oeeMetrics.oee,
     ftt: fttMetrics,
@@ -159,6 +166,68 @@ export async function getDashboardMetrics(filters: MetricsFilters = {}): Promise
     activeStations: activeStations || 0,
     topBottleneck
   };
+}
+
+/**
+ * Calcula WIP Ajustado (Converte bobinas em capacitores)
+ */
+async function calculateAdjustedWIP(filters: MetricsFilters = {}): Promise<number> {
+  const { projectId } = filters;
+
+  // Buscar todos os work_items ativos
+  let query = supabase
+    .from('work_items')
+    .select(`
+      project_id,
+      current_station_id,
+      projects!inner (
+        coils_per_capacitor
+      )
+    `)
+    .in('status', ['in-progress', 'waiting']);
+
+  if (projectId) {
+    query = query.eq('project_id', projectId);
+  }
+
+  const { data: items, error } = await query;
+
+  if (error) {
+    console.error('Erro ao calcular WIP ajustado:', error);
+    return 0;
+  }
+
+  const coilStations = ['bobinagem', 'solda-elo', 'montagem-nucleo'];
+  
+  // Agrupar bobinas por projeto
+  const coilsByProject = new Map<string, { count: number; coilsPerCapacitor: number }>();
+  let capacitorWIP = 0;
+
+  items?.forEach((item: any) => {
+    if (coilStations.includes(item.current_station_id)) {
+      const projectId = item.project_id;
+      if (!coilsByProject.has(projectId)) {
+        coilsByProject.set(projectId, {
+          count: 0,
+          coilsPerCapacitor: item.projects?.coils_per_capacitor || 1,
+        });
+      }
+      const projectGroup = coilsByProject.get(projectId)!;
+      projectGroup.count++;
+    } else {
+      // É um capacitor ou núcleo, conta como 1
+      capacitorWIP++;
+    }
+  });
+
+  // Calcular WIP equivalente das bobinas
+  let coilEquivalentWIP = 0;
+  for (const [_projectId, group] of coilsByProject) {
+    const coilsNeeded = group.coilsPerCapacitor > 0 ? group.coilsPerCapacitor : 1;
+    coilEquivalentWIP += Math.floor(group.count / coilsNeeded);
+  }
+
+  return capacitorWIP + coilEquivalentWIP;
 }
 
 /**
@@ -174,10 +243,12 @@ export async function calculateOEE(filters: MetricsFilters = {}): Promise<OEEMet
   
   const plannedTime = (end.getTime() - start.getTime()) / (1000 * 60); // em minutos
   
+  console.log('🔍 [OEE DEBUG] Período:', { start: start.toISOString(), end: end.toISOString(), plannedTime, stationId });
+  
   // 1. DISPONIBILIDADE = (Tempo Planejado - Tempo de Parada) / Tempo Planejado
   let downtimeQuery = supabase
     .from('downtime_events')
-    .select('duration_minutes')
+    .select('duration_seconds')
     .gte('start_time', start.toISOString())
     .lte('start_time', end.toISOString());
   
@@ -189,31 +260,58 @@ export async function calculateOEE(filters: MetricsFilters = {}): Promise<OEEMet
     throw new Error(`Erro ao calcular downtime: ${downtimeError.message}`);
   }
   
-  const downtime = downtimeData?.reduce((sum: number, event: any) => sum + (event.duration_minutes || 0), 0) || 0;
+  // Converter segundos para minutos
+  const downtimeSeconds = downtimeData?.reduce((sum: number, event: any) => sum + (event.duration_seconds || 0), 0) || 0;
+  const downtime = downtimeSeconds / 60;
   const availability = plannedTime > 0 ? ((plannedTime - downtime) / plannedTime) * 100 : 0;
   
+  console.log('📊 [OEE DEBUG] Disponibilidade:', { downtimeEvents: downtimeData?.length || 0, downtime, availability });
+  
   // 2. PERFORMANCE = Produção Real / Produção Planejada
+  // ✅ FILTRAR APENAS NÚCLEOS: Excluir bobinas (item_code contém '/BOB')
   let productionQuery = supabase
     .from('production_logs')
-    .select('quantity')
+    .select(`
+      quantity,
+      work_items!left(item_code)
+    `)
+    .eq('action', 'FINISH') // ✅ Apenas logs de finalização
+    .gt('quantity', 0)      // ✅ Apenas quantidades positivas
     .gte('created_at', start.toISOString())
     .lte('created_at', end.toISOString());
   
   if (stationId) productionQuery = productionQuery.eq('station_id', stationId);
   
-  const { data: productionData, error: productionError } = await productionQuery;
+  const { data: productionDataRaw, error: productionError } = await productionQuery;
   
   if (productionError) {
     throw new Error(`Erro ao calcular produção: ${productionError.message}`);
   }
   
-  const actualProduction = productionData?.reduce((sum: number, log: any) => sum + (log.quantity || 0), 0) || 0;
+  // ✅ Filtrar apenas núcleos (excluir bobinas com '/BOB' no código)
+  const productionData = productionDataRaw?.filter((log: any) => {
+    // Se não tem work_item vinculado, considerar (pode ser produção sem rastreamento)
+    if (!log.work_items || !log.work_items.item_code) return true;
+    
+    // Se tem work_item, verificar se NÃO é bobina
+    return !log.work_items.item_code.includes('/BOB');
+  }) || [];
+  
+  const actualProduction = productionData.reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
   
   // Buscar meta de produção (assumindo 60 unidades/hora como padrão)
   const targetProductionRate = 60; // unidades por hora
   const targetProduction = (plannedTime / 60) * targetProductionRate;
   
-  const performance = targetProduction > 0 ? (actualProduction / targetProduction) * 100 : 0;
+  const performance = targetProduction > 0 ? (actualProduction / targetProduction) * 100 : 100; // Se não há meta, performance é 100%
+  
+  console.log('⚡ [OEE DEBUG] Performance:', { 
+    totalLogs: productionDataRaw?.length || 0, 
+    nucleusLogs: productionData.length, 
+    actualProduction, 
+    targetProduction, 
+    performance 
+  });
   
   // 3. QUALIDADE = Unidades Boas / Total de Unidades
   let qualityQuery = supabase
@@ -231,11 +329,17 @@ export async function calculateOEE(filters: MetricsFilters = {}): Promise<OEEMet
   }
   
   const totalUnits = qualityData?.length || 0;
-  const goodUnits = qualityData?.filter((record: any) => record.result === 'passed').length || 0;
+  const goodUnits = qualityData?.filter((record: any) => record.result === 'approved').length || 0;
+  
+  // Se não houver registros de qualidade, assumir 100% para não zerar o OEE
   const quality = totalUnits > 0 ? (goodUnits / totalUnits) * 100 : 100;
+  
+  console.log('✅ [OEE DEBUG] Qualidade:', { qualityRecords: totalUnits, goodUnits, quality });
   
   // Calcular OEE final
   const oee = (availability / 100) * (performance / 100) * (quality / 100) * 100;
+  
+  console.log('🎯 [OEE DEBUG] RESULTADO FINAL:', { availability, performance, quality, oee });
   
   return {
     availability: Math.round(availability * 100) / 100,
@@ -258,51 +362,68 @@ export async function calculateOEE(filters: MetricsFilters = {}): Promise<OEEMet
  * FTT = (Unidades Aprovadas na Primeira Vez / Total de Unidades) × 100
  */
 export async function calculateFTT(filters: MetricsFilters = {}): Promise<number> {
-  const { startDate, endDate, stationId, projectId } = filters;
-  
-  // Buscar todos os work_items no período
-  let workItemsQuery = supabase
-    .from('work_items')
-    .select('id, status');
-  
-  if (startDate) workItemsQuery = workItemsQuery.gte('created_at', startDate);
-  if (endDate) workItemsQuery = workItemsQuery.lte('created_at', endDate);
-  if (projectId) workItemsQuery = workItemsQuery.eq('project_id', projectId);
-  
-  const { data: workItems, error: workItemsError } = await workItemsQuery;
-  
-  if (workItemsError) {
-    throw new Error(`Erro ao buscar work_items: ${workItemsError.message}`);
+  const { startDate, endDate } = filters;
+
+  // Estações de teste (apenas núcleos)
+  const testStations = ['teste-seco', 'laboratorio'];
+
+  // 1. Encontrar todos os work_items que foram testados nessas estações
+  let testedItemsQuery = supabase
+    .from('quality_records')
+    .select('work_item_id')
+    .in('station_id', testStations);
+
+  if (startDate) testedItemsQuery = testedItemsQuery.gte('created_at', startDate);
+  if (endDate) testedItemsQuery = testedItemsQuery.lte('created_at', endDate);
+
+  const { data: testedRecords, error: testedItemsError } = await testedItemsQuery;
+
+  if (testedItemsError) {
+    throw new Error(`Erro ao buscar itens testados: ${testedItemsError.message}`);
   }
-  
-  if (!workItems || workItems.length === 0) {
-    return 100; // Se não há itens, FTT é 100%
+
+  // Criar um conjunto de IDs únicos de itens que foram testados
+  const testedItemIds = [...new Set((testedRecords || []).map(r => r.work_item_id))];
+
+  console.log('🔍 [FTT DEBUG] Itens testados:', { totalRecords: testedRecords?.length || 0, uniqueItems: testedItemIds.length });
+
+  if (testedItemIds.length === 0) {
+    console.log('⚠️ [FTT DEBUG] Nenhum item testado - retornando 100%');
+    return 100; // Se nenhum item foi testado, não há falhas
   }
-  
-  // Para cada work_item, verificar se passou na primeira vez
+
+  // 2. Para cada item testado, verificar se passou no primeiro teste
   let firstTimePass = 0;
-  
-  for (const item of workItems) {
-    // Buscar registros de qualidade para este item
-    let qualityQuery = supabase
+
+  for (const itemId of testedItemIds) {
+    if (!itemId) continue;
+
+    let firstTestQuery = supabase
       .from('quality_records')
-      .select('result, created_at')
-      .eq('work_item_id', item.id)
-      .order('created_at', { ascending: true });
-    
-    if (stationId) qualityQuery = qualityQuery.eq('station_id', stationId);
-    
-    const { data: qualityRecords, error: qualityError } = await qualityQuery;
-    
-    if (qualityError) continue;
-    
-    // Se o primeiro teste foi aprovado, conta como FTT
-    if (qualityRecords && qualityRecords.length > 0 && qualityRecords[0]?.result === 'passed') {
+      .select('result')
+      .eq('work_item_id', itemId)
+      .in('station_id', testStations)
+      .order('created_at', { ascending: true })
+      .limit(1);
+
+    const { data: firstTest, error: firstTestError } = await firstTestQuery;
+
+    if (firstTestError) {
+      console.error(`Erro ao buscar primeiro teste para o item ${itemId}:`, firstTestError);
+      continue; // Pula para o próximo item em caso de erro
+    }
+
+    // Se o primeiro teste (que existe) foi aprovado, conta como FTT
+    if (firstTest && firstTest.length > 0 && firstTest[0]?.result === 'approved') {
       firstTimePass++;
     }
   }
+
+  // 3. Calcular FTT
+  const ftt = (firstTimePass / testedItemIds.length) * 100;
   
-  const ftt = (firstTimePass / workItems.length) * 100;
+  console.log('🎯 [FTT DEBUG] RESULTADO FINAL:', { firstTimePass, totalTested: testedItemIds.length, ftt });
+  
   return Math.round(ftt * 100) / 100;
 }
 
@@ -387,23 +508,28 @@ export async function detectBottlenecks(): Promise<Bottleneck[]> {
     
     if (queueError) continue;
     
-    // Calcular tempo médio de espera (últimas 24 horas)
+    // Calcular itens processados (últimas 24 horas)
     const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
     
-    const { data: completedItems, error: completedError } = await supabase
+    const { count: itemsProcessed, error: completedError } = await supabase
       .from('production_logs')
-      .select('created_at')
+      .select('*', { count: 'exact' })
       .eq('station_id', station.id)
+      .eq('action', 'FINISH')
       .gte('created_at', yesterday);
     
     if (completedError) continue;
     
-    const itemsProcessed = completedItems?.length || 0;
-    const averageWaitTime = queueSize && itemsProcessed > 0 ? (queueSize / itemsProcessed) * 60 : 0;
+    const processedCount = itemsProcessed || 0;
     
-    // Taxa de utilização (itens processados vs capacidade)
-    const capacity = 60; // assumindo 60 itens/hora como capacidade padrão
-    const utilizationRate = capacity > 0 ? (itemsProcessed / capacity) * 100 : 0;
+    // Taxa de utilização (itens processados por hora vs capacidade)
+    const hoursInPeriod = 24;
+    const itemsPerHour = processedCount / hoursInPeriod;
+    const capacityPerHour = 60; // assumindo 60 itens/hora como capacidade padrão
+    const utilizationRate = capacityPerHour > 0 ? (itemsPerHour / capacityPerHour) * 100 : 0;
+    
+    // Estimar tempo médio de espera baseado em fila e taxa de processamento
+    const averageWaitTime = itemsPerHour > 0 ? ((queueSize || 0) / itemsPerHour) * 60 : 0;
     
     if (queueSize && queueSize > 5) { // Considera gargalo se fila > 5
       bottlenecks.push({
@@ -463,7 +589,7 @@ export async function getProductionTrend(period: 'day' | 'week' | 'month' = 'wee
   const { data: defectsData, error: defectsError } = await supabase
     .from('quality_records')
     .select('created_at, result')
-    .eq('result', 'failed')
+    .eq('result', 'rejected')
     .gte('created_at', startDate.toISOString())
     .order('created_at', { ascending: true });
   
