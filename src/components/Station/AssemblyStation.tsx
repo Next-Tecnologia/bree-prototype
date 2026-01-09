@@ -18,11 +18,25 @@ interface AssemblyStationProps {
   availableItemsCount?: (p: Project) => number;
   projectFilter?: (p: Project) => boolean;
   projects?: Project[];
-  onAssemblyComplete?: () => void; // ✅ Callback para atualizar fila após montagem
+  onAssemblyComplete?: () => void;
+  logic?: ReturnType<typeof useStationLogic>; // ✅ Opcional: permitir injeção de lógica externa
 }
 
-export function AssemblyStation({ title, stationId, itemLabel, containerLabel, itemsPerContainer, availableItemsCount, projectFilter, projects, onAssemblyComplete }: AssemblyStationProps) {
-  const logic = useStationLogic();
+export function AssemblyStation({ 
+  title, 
+  stationId, 
+  itemLabel, 
+  containerLabel, 
+  itemsPerContainer, 
+  availableItemsCount, 
+  projectFilter, 
+  projects, 
+  onAssemblyComplete,
+  logic: externalLogic 
+}: AssemblyStationProps) {
+  const internalLogic = useStationLogic();
+  const logic = externalLogic || internalLogic;
+  
   const inputRef = useRef<HTMLInputElement>(null);
   
   const [processedCount, setProcessedCount] = useState(0);

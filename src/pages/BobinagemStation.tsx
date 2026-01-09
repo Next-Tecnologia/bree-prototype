@@ -14,7 +14,7 @@ export function BobinagemStationV2() {
   const [coilInput, setCoilInput] = useState('');
   
   // ✅ Novas features de controle
-  const [lastLogTime, setLastLogTime] = useState(0);
+  const [currentRate, setCurrentRate] = useState(0); // Ritmo congelado no último registro
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [processedCodes, setProcessedCodes] = useState<Set<string>>(new Set());
 
@@ -23,14 +23,28 @@ export function BobinagemStationV2() {
     if (!logic.selectedProject) {
         setCoilCount(0);
         setProcessedCodes(new Set());
+        setCurrentRate(0);
     } else {
         // Resetar coilCount apenas para nova sessão (não para recuperação)
         if (!logic.sessionId) {
             setCoilCount(0);
             setProcessedCodes(new Set());
+            setCurrentRate(0);
         }
     }
   }, [logic.selectedProject, logic.sessionId]);
+
+  // ✅ Atualizar ritmo apenas quando a quantidade muda (Snapshot)
+  useEffect(() => {
+    if (coilCount > 0) {
+        const elapsed = logic.getElapsedSeconds();
+        // Evitar divisão por zero ou números muito pequenos que geram taxas irreais
+        if (elapsed > 1) {
+            const rate = (coilCount / elapsed) * 3600;
+            setCurrentRate(rate);
+        }
+    }
+  }, [coilCount]); // Dependência exclusiva em coilCount garante que não atualiza com o tempo (não decai)
 
   // Gerenciar cooldown
   useEffect(() => {
@@ -104,7 +118,6 @@ export function BobinagemStationV2() {
       
       // Ativar cooldown
       setCooldownSeconds(10);
-      setLastLogTime(Date.now());
       
       setCoilInput('');
       inputRef.current?.focus();
@@ -141,10 +154,10 @@ export function BobinagemStationV2() {
     }
   };
 
-  // Calculations
-  const totalSeconds = logic.getElapsedSeconds();
-  const currentRate = totalSeconds > 0 ? coilCount / (totalSeconds / 3600) : 0;
-  const targetRate = 5;
+  // Meta: Baseada no tempo padrão do projeto (Ciclo em minutos)
+  const stationTime = logic.selectedProject?.stationTimes?.find(st => st.stationId === 'bobinagem');
+  const timePerUnit = stationTime?.timePerUnit || 10; // Fallback 10 min
+  const targetRate = timePerUnit > 0 ? 60 / timePerUnit : 0;
 
   const Metrics = (
     <>

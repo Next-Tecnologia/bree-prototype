@@ -14,75 +14,44 @@ export function MontagemNucleoStationV2() {
   const [projects, setProjects] = useState<ProjectWithQueue[]>([]);
   const [isLoading, setIsLoading] = useState(true);
 
-  // ✅ Extrair fetchQueue para poder chamar externamente via callback
-  const fetchQueue = React.useCallback(async () => {
+  // ✅ Busca dados unificados: Projetos Ativos + Fila de Itens
+  const fetchData = React.useCallback(async () => {
     try {
-      const queue = await api.stations.getQueue('montagem-nucleo');
+      // 1. Buscar todos os projetos ativos e a fila da estação em paralelo
+      const [activeProjects, queue] = await Promise.all([
+        api.projects.getActive(),
+        api.stations.getQueue('montagem-nucleo')
+      ]);
         
-      console.log('📦 Fila recebida:', queue.length, 'bobinas');
-        
-      // Agrupar itens por projeto
-      const grouped = (queue as any[]).reduce((acc: Record<string, ProjectWithQueue>, item: any) => {
-        const key = item.project_id;
-        
-        if (!acc[key]) {
-          // Transformar snake_case do backend para camelCase do frontend
-          const p = item.project;
-          acc[key] = {
-            piNumber: p.pi_number,
-            item: p.item,
-            customerName: p.customer_name,
-            model: p.model,
-            totalCoils: p.total_coils || 0, 
-            producedCoils: p.produced_coils || 0,
-            coilsWithFuseLink: 0,
-            specifications: {
-              voltage: '',
-              capacitance: '',
-              coilsPerCapacitor: p.coils_per_capacitor || 6,
-              hasFuseLink: p.has_fuse_link
-            },
-            startDate: new Date(),
-            status: 'in-progress',
-            queueCount: 0
-          } as ProjectWithQueue;
-        }
-        
-        acc[key].queueCount++;
+      // 2. Agrupar contagem da fila por ID do projeto
+      const queueCounts = (queue as any[]).reduce((acc: Record<string, number>, item: any) => {
+        const projectId = item.project_id; // UUID
+        acc[projectId] = (acc[projectId] || 0) + 1;
         return acc;
       }, {});
 
-      console.log('📊 Projetos agrupados:', Object.keys(grouped).length);
-      Object.values(grouped).forEach((p: any) => {
-        console.log(`   ${p.piNumber}-${p.item}: ${p.queueCount} bobinas (precisa ${p.specifications.coilsPerCapacitor})`);
-      });
+      // 3. Mapear e Filtrar
+      const projectsWithQueue = activeProjects
+        .map((p: Project) => {
+            const count = queueCounts[p.id!] || 0;
+            return { ...p, queueCount: count } as ProjectWithQueue;
+        })
+        .filter(p => p.queueCount > 0); // ✅ Filtro: apenas projetos com itens na fila
 
-      // ✅ CORREÇÃO: Não filtrar se o projeto estiver selecionado
-      const allProjects = Object.values(grouped);
-      const validProjects = allProjects.filter((p: ProjectWithQueue) => {
-        const hasEnoughCoils = p.queueCount >= p.specifications.coilsPerCapacitor;
-        const isSelected = logic.selectedProject && 
-          p.piNumber === logic.selectedProject.piNumber && 
-          p.item === logic.selectedProject.item;
-        
-        return hasEnoughCoils || isSelected;
-      });
-
-      console.log('✅ Projetos válidos:', validProjects.length);
-      setProjects(validProjects);
+      setProjects(projectsWithQueue);
     } catch (error) {
-      console.error('Erro ao buscar fila:', error);
+      console.error('Erro ao buscar dados:', error);
     } finally {
       setIsLoading(false);
     }
-  }, [logic.selectedProject]);
+  }, []);
 
   // ✅ useEffect separado para polling
   useEffect(() => {
-    fetchQueue();
-    const interval = setInterval(fetchQueue, 10000);
+    fetchData();
+    const interval = setInterval(fetchData, 10000);
     return () => clearInterval(interval);
-  }, [fetchQueue]);
+  }, [fetchData]);
 
   const itemsPerContainer = (p: Project) => p.specifications.coilsPerCapacitor;
   
@@ -147,7 +116,8 @@ export function MontagemNucleoStationV2() {
       itemsPerContainer={itemsPerContainer}
       availableItemsCount={availableItemsCount}
       projects={projectsToPass}
-      onAssemblyComplete={fetchQueue} // ✅ Atualizar fila imediatamente após montagem
+      onAssemblyComplete={fetchData}
+      logic={logic} // ✅ Injetar lógica externa para manter estado compartilhado
     />
   );
 }

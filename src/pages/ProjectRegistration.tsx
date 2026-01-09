@@ -21,7 +21,7 @@ import { api } from '../services/api';
 import { WindingSpecs, StationTime, Station, ProductionDocument } from '../types';
 import { useNavigate } from 'react-router-dom';
 
-// --- Constants (Tabs Only) ---
+// --- Constants ---
 const TABS = [
   { id: 'project', label: 'Dados do Projeto', icon: Package },
   { id: 'technical', label: 'Especificações Técnicas', icon: Zap },
@@ -58,11 +58,15 @@ const Input = (props: React.InputHTMLAttributes<HTMLInputElement>) => (
 const Select = (props: React.SelectHTMLAttributes<HTMLSelectElement>) => (
   <select 
     {...props} 
-    className="w-full bg-[#121212] text-white px-4 py-3 rounded-lg border border-[#333] focus:border-[#00ff88] focus:ring-1 focus:ring-[#00ff88] focus:outline-none transition-all appearance-none cursor-pointer"
+    className={`w-full bg-[#121212] text-white px-4 py-3 rounded-lg border border-[#333] focus:border-[#00ff88] focus:ring-1 focus:ring-[#00ff88] focus:outline-none transition-all appearance-none cursor-pointer ${props.className}`}
   >
     {props.children}
   </select>
 );
+
+const NBI_OPTIONS = [
+  '95 kV', '110 kV', '125 kV', '150 kV', '170 kV', '200 kV', '250 kV', '350 kV', 'Outro'
+];
 
 // --- Types ---
 interface ProjectRegistrationProps {
@@ -129,7 +133,8 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     
     // Technical
     potencia: '', tensao: '', corrente: '', capacitancia: '',
-    toleranciaSeco: '', toleranciaImpregnado: '',
+    toleranciaSecoMin: '', toleranciaSecoMax: '', 
+    toleranciaImpregnadoMin: '', toleranciaImpregnadoMax: '',
     fases: '', frequencia: '', nbi: '', tipoLigacaoTecnica: 'D', capacitorTrifasico: 'N',
     bobinasSerieTecnica: '', bobinasParaleloTecnica: '', bobinasEnvoltorias: '',
     caixaAltura: '', caixaLargura: '', caixaProfundidade: '',
@@ -191,18 +196,22 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
   };
 
   // Helper Calculation
-  const calculateRange = (nominal: string, tolerance: string) => {
+  const calculateRange = (nominal: string, tolMin: string, tolMax: string) => {
     const nom = parseFloat(nominal);
-    const tol = parseFloat(tolerance);
-    if (isNaN(nom) || isNaN(tol)) return { min: '', max: '' };
+    const tMin = parseFloat(tolMin);
+    const tMax = parseFloat(tolMax);
+    if (isNaN(nom)) return { min: '', max: '' };
     
-    const min = nom * (1 - tol / 100);
-    const max = nom * (1 + tol / 100);
+    // If tolerances are empty, return empty
+    if (isNaN(tMin) && isNaN(tMax)) return { min: '', max: '' };
+
+    const min = !isNaN(tMin) ? nom * (1 - tMin / 100) : nom;
+    const max = !isNaN(tMax) ? nom * (1 + tMax / 100) : nom;
     return { min: min.toFixed(2), max: max.toFixed(2) };
   };
 
-  const rangeSeco = calculateRange(formData.capacitancia, formData.toleranciaSeco);
-  const rangeImpregnado = calculateRange(formData.capacitancia, formData.toleranciaImpregnado);
+  const rangeSeco = calculateRange(formData.capacitancia, formData.toleranciaSecoMin, formData.toleranciaSecoMax);
+  const rangeImpregnado = calculateRange(formData.capacitancia, formData.toleranciaImpregnadoMin, formData.toleranciaImpregnadoMax);
 
   // Material Row Logic
   const handleMaterialSelect = (id: string, materialCode: string) => {
@@ -321,11 +330,19 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         frequencia: specs.technicalFeatures?.frequency || '',
         nbi: specs.technicalFeatures?.nbi || '',
         
-        // Ranges
-        faixaCapacitanciaSecoMin: specs.technicalFeatures?.dryCapacitanceRangeMin || '',
-        faixaCapacitanciaSecoMax: specs.technicalFeatures?.dryCapacitanceRangeMax || '',
-        faixaCapacitanciaImpregnadoMin: specs.technicalFeatures?.impregnatedCapacitanceRangeMin || '',
-        faixaCapacitanciaImpregnadoMax: specs.technicalFeatures?.impregnatedCapacitanceRangeMax || '',
+        // Ranges (Reverse Calculate Percentages)
+        toleranciaSecoMin: specs.technicalFeatures?.capacitance && specs.technicalFeatures?.dryCapacitanceRangeMin 
+          ? ((1 - parseFloat(specs.technicalFeatures.dryCapacitanceRangeMin)/parseFloat(specs.technicalFeatures.capacitance)) * 100).toFixed(2) 
+          : '',
+        toleranciaSecoMax: specs.technicalFeatures?.capacitance && specs.technicalFeatures?.dryCapacitanceRangeMax
+          ? ((parseFloat(specs.technicalFeatures.dryCapacitanceRangeMax)/parseFloat(specs.technicalFeatures.capacitance) - 1) * 100).toFixed(2)
+          : '',
+        toleranciaImpregnadoMin: specs.technicalFeatures?.capacitance && specs.technicalFeatures?.impregnatedCapacitanceRangeMin
+          ? ((1 - parseFloat(specs.technicalFeatures.impregnatedCapacitanceRangeMin)/parseFloat(specs.technicalFeatures.capacitance)) * 100).toFixed(2)
+          : '',
+        toleranciaImpregnadoMax: specs.technicalFeatures?.capacitance && specs.technicalFeatures?.impregnatedCapacitanceRangeMax
+          ? ((parseFloat(specs.technicalFeatures.impregnatedCapacitanceRangeMax)/parseFloat(specs.technicalFeatures.capacitance) - 1) * 100).toFixed(2)
+          : '',
         
         fases: specs.technicalFeatures?.phases || '',
         capacitorTrifasico: specs.technicalFeatures?.isThreePhase || 'N',
@@ -397,11 +414,28 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const isTechnicalDataComplete = () => {
+    const required = [
+       formData.potencia, formData.tensao, formData.corrente, formData.capacitancia,
+       formData.nbi, formData.comprimentoBobina, formData.bobinasSerie, formData.bobinasParalelo
+    ];
+    return required.every(f => f && f.trim() !== '');
+  };
+
+  const handleSubmit = async (e: React.FormEvent | undefined, isFinal: boolean) => {
+    if (e) e.preventDefault();
     setLoading(true);
 
     try {
+      // Validation Logic
+      if (isFinal) {
+        if (!isTechnicalDataComplete()) {
+           throw new Error('Para finalizar o cadastro técnico, preencha todas as especificações.');
+        }
+      }
+
+      const coilsPerUnit = (parseInt(formData.bobinasSerie) || 0) * (parseInt(formData.bobinasParalelo) || 0);
+
       const windingSpecs: WindingSpecs = {
         aluminumLength: formData.comprimentoAluminio,
         coilLength: formData.comprimentoBobina,
@@ -409,7 +443,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         turns: formData.numeroVoltas,
         doubleMargin: formData.margemDobrada,
         spaceFactor: formData.fatorEspaco,
-        coilCount: formData.quantidadeBobinas,
+        coilCount: coilsPerUnit.toString(),
         materialObservation: formData.observacoes,
         
         materialDisposition: materialRows.map(r => ({
@@ -501,11 +535,11 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         item: formData.piItem.split('-')[1] || '01',
         customer_name: formData.cliente,
         model: formData.codigoCapacitor || 'Custom',
-        total_coils: (parseInt(formData.quantidadeProgramada) || 0) * (parseInt(formData.quantidadeBobinas) || 0),
+        total_coils: (parseInt(formData.quantidadeProgramada) || 0) * coilsPerUnit,
         quantity_pieces: parseInt(formData.quantidadeProgramada) || 0,
         voltage: formData.tensao,
         capacitance: formData.capacitancia,
-        coils_per_capacitor: parseInt(formData.quantidadeBobinas) || 0,
+        coils_per_capacitor: coilsPerUnit,
         has_fuse_link: formData.modeloEloFusivel ? true : false,
         start_date: new Date().toISOString(),
         target_date: formData.prazoProgramado ? new Date(formData.prazoProgramado).toISOString() : undefined,
@@ -581,7 +615,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
           })}
         </div>
 
-        <form onSubmit={handleSubmit} className="bg-[#1e1e1e] rounded-xl border border-[#333] shadow-xl overflow-hidden min-h-[600px] flex flex-col">
+        <form onSubmit={(e) => handleSubmit(e, false)} className="bg-[#1e1e1e] rounded-xl border border-[#333] shadow-xl overflow-hidden min-h-[600px] flex flex-col">
           <div className="p-8 flex-1">
             
             {/* Tab 1: Dados do Projeto */}
@@ -742,7 +776,10 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                     <Input type="number" placeholder="8.33" value={formData.capacitancia} onChange={e => handleInputChange('capacitancia', e.target.value)} />
                   </InputGroup>
                   <InputGroup label="NBI">
-                    <Input placeholder="Ex: 34/110 kV" value={formData.nbi} onChange={e => handleInputChange('nbi', e.target.value)} />
+                    <Select value={formData.nbi} onChange={e => handleInputChange('nbi', e.target.value)}>
+                      <option value="">Selecione...</option>
+                      {NBI_OPTIONS.map(opt => <option key={opt} value={opt}>{opt}</option>)}
+                    </Select>
                   </InputGroup>
                 </div>
 
@@ -757,9 +794,14 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                     <div>
                       <label className="text-[#a0a0a0] text-xs font-medium uppercase mb-3 block">Capacitância a Seco</label>
                       <div className="flex flex-col gap-4">
-                        <InputGroup label="Tolerância %">
-                            <Input placeholder="Ex: 5" value={formData.toleranciaSeco} onChange={e => handleInputChange('toleranciaSeco', e.target.value)} />
-                        </InputGroup>
+                        <div className="flex gap-4">
+                          <InputGroup label="Mín %">
+                              <Input placeholder="-5" value={formData.toleranciaSecoMin} onChange={e => handleInputChange('toleranciaSecoMin', e.target.value)} />
+                          </InputGroup>
+                          <InputGroup label="Máx %">
+                              <Input placeholder="+10" value={formData.toleranciaSecoMax} onChange={e => handleInputChange('toleranciaSecoMax', e.target.value)} />
+                          </InputGroup>
+                        </div>
                         <div className="flex items-center gap-4 p-3 bg-[#1a1a1a] rounded-lg border border-[#333]">
                             <div className="flex-1 text-center border-r border-[#333] pr-2">
                                 <span className="text-[#666] text-xs block">MÍN</span>
@@ -776,9 +818,14 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                     <div>
                       <label className="text-[#a0a0a0] text-xs font-medium uppercase mb-3 block">Capacitância Impregnado</label>
                       <div className="flex flex-col gap-4">
-                        <InputGroup label="Tolerância %">
-                            <Input placeholder="Ex: 5" value={formData.toleranciaImpregnado} onChange={e => handleInputChange('toleranciaImpregnado', e.target.value)} />
-                        </InputGroup>
+                        <div className="flex gap-4">
+                          <InputGroup label="Mín %">
+                              <Input placeholder="-5" value={formData.toleranciaImpregnadoMin} onChange={e => handleInputChange('toleranciaImpregnadoMin', e.target.value)} />
+                          </InputGroup>
+                          <InputGroup label="Máx %">
+                              <Input placeholder="+10" value={formData.toleranciaImpregnadoMax} onChange={e => handleInputChange('toleranciaImpregnadoMax', e.target.value)} />
+                          </InputGroup>
+                        </div>
                         <div className="flex items-center gap-4 p-3 bg-[#1a1a1a] rounded-lg border border-[#333]">
                             <div className="flex-1 text-center border-r border-[#333] pr-2">
                                 <span className="text-[#666] text-xs block">MÍN</span>
@@ -823,8 +870,11 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                 <SectionTitle title="Informações de Bobinagem" icon={Layers} />
 
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-                  <InputGroup label="Qtd. Bobinas">
-                    <Input type="number" placeholder="600" value={formData.quantidadeBobinas} onChange={e => handleInputChange('quantidadeBobinas', e.target.value)} />
+                  <InputGroup label="Total Bobinas">
+                     <div className="w-full bg-[#1a1a1a] text-[#00ff88] font-bold px-4 py-3 rounded-lg border border-[#333] flex items-center">
+                        {((parseInt(formData.quantidadeProgramada) || 0) * ((parseInt(formData.bobinasSerie) || 0) * (parseInt(formData.bobinasParalelo) || 0))).toLocaleString()}
+                     </div>
+                     <span className="text-[10px] text-[#666] mt-1">* Baseado em Bobinas Série x Paralelo (Aba Montagem)</span>
                   </InputGroup>
                   <InputGroup label="Comprimento Bobina">
                     <Input placeholder="Ex: 22 m" value={formData.comprimentoBobina} onChange={e => handleInputChange('comprimentoBobina', e.target.value)} />
@@ -1183,14 +1233,28 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
               >
                 Cancelar
               </button>
+              
               <button
-                type="submit"
+                type="button"
+                onClick={(e) => handleSubmit(e, false)}
                 disabled={loading}
-                className="bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] px-8 py-3 rounded-lg font-bold transition-all shadow-[0_0_15px_rgba(0,255,136,0.2)] hover:shadow-[0_0_25px_rgba(0,255,136,0.4)] disabled:opacity-50 flex items-center gap-2"
+                className="px-6 py-3 rounded-lg font-medium text-white bg-[#333] hover:bg-[#444] border border-[#555] transition-colors flex items-center gap-2"
               >
-                {loading ? <Clock className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
-                {loading ? 'Salvando...' : 'Cadastrar Projeto'}
+                 <Save className="w-5 h-5" />
+                 Salvar Cadastro Inicial
               </button>
+
+              {isTechnicalDataComplete() && (
+                <button
+                  type="button"
+                  onClick={(e) => handleSubmit(e, true)}
+                  disabled={loading}
+                  className="bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] px-8 py-3 rounded-lg font-bold transition-all shadow-[0_0_15px_rgba(0,255,136,0.2)] hover:shadow-[0_0_25px_rgba(0,255,136,0.4)] disabled:opacity-50 flex items-center gap-2 animate-fadeIn"
+                >
+                  {loading ? <Clock className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+                  {loading ? 'Salvando...' : 'Finalizar Cadastro'}
+                </button>
+              )}
             </div>
           </div>
         </form>

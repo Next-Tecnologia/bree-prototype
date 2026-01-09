@@ -30,8 +30,8 @@ const DEFAULT_STATIONS = [
   { id: 'solda-elo', name: 'Solda do Elo', color: 'bg-indigo-500' },
   { id: 'montagem-nucleo', name: 'Montagem Núcleo', color: 'bg-purple-500' },
   { id: 'solda-aluminio', name: 'Solda Alumínio', color: 'bg-pink-500' },
-  { id: 'montagem-caixa', name: 'Montagem Caixa', color: 'bg-rose-500' },
   { id: 'teste-seco', name: 'Teste a Seco', color: 'bg-orange-500' },
+  { id: 'montagem-caixa', name: 'Montagem Caixa', color: 'bg-rose-500' },
   { id: 'solda-tampa', name: 'Solda Tampa', color: 'bg-amber-500' },
   { id: 'autoclave', name: 'Autoclave', color: 'bg-yellow-500' },
   { id: 'estufa', name: 'Estufa', color: 'bg-lime-500' },
@@ -39,6 +39,8 @@ const DEFAULT_STATIONS = [
   { id: 'pintura', name: 'Pintura', color: 'bg-emerald-500' },
   { id: 'embalagem', name: 'Embalagem', color: 'bg-teal-500' }
 ];
+
+const BATCH_STATIONS = ['autoclave', 'maquina-impregnacao', 'estufa', 'laboratorio', 'pintura'];
 
 export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
   const navigate = useNavigate();
@@ -117,30 +119,61 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
       DEFAULT_STATIONS.forEach((defStation, index) => {
         const stationTime = stationTimes.find((st: StationTime) => st.stationId === defStation.id);
         const timePerUnit = stationTime?.timePerUnit || 10; // Fallback 10 min
-        
-        // Fluxo Contínuo:
-        // Início = Início Anterior + Tempo 1 Unidade (Pipelining)
-        // Se for a primeira estação, é o start da OP.
-        // Mas também não pode começar antes da anterior terminar a primeira peça.
+        const setupTime = stationTime?.setupTime || 0;
+        const isBatchStation = BATCH_STATIONS.includes(defStation.id);
         
         let startTime;
+        let totalDurationMs;
+
+        // Cálculo da Duração Total
+        let totalDurationMinutes = 0;
+        if (isBatchStation) {
+            totalDurationMinutes = setupTime + timePerUnit; // Tempo Fixo (Lote)
+        } else {
+            totalDurationMinutes = setupTime + (quantity * timePerUnit); // Tempo Unitário * Qtd
+        }
+        totalDurationMs = totalDurationMinutes * 60 * 1000;
+
+        // Lógica de Agendamento (Pipeline vs Sequencial)
         if (index === 0) {
+            // Primeira estação: Começa no Início do Projeto
             startTime = previousStationEnd;
         } else {
-            // Começa logo após a estação anterior processar a primeira peça (idealmente)
-            // Mas vamos simplificar: começa 1 hora depois da anterior começar
-            // Ou melhor: Start = PrevStart + (TimePerUnit * BatchTransferSize)
-            // Assumindo lote de transferência pequeno
+            const prevStation = DEFAULT_STATIONS[index - 1];
+            const prevIsBatch = BATCH_STATIONS.includes(prevStation.id);
             const prevItem = scheduleItems[index - 1];
-            startTime = prevItem.start + (timePerUnit * 60 * 1000); // + tempo de 1 unidade
-        }
+            
+            // Determinar Relação de Consumo (Ratio)
+            let ratio = 1;
+            if (defStation.id === 'montagem-nucleo') {
+                 // N Bobinas -> 1 Núcleo
+                 ratio = project?.specifications?.coilsPerCapacitor || 6;
+            }
 
-        const totalDurationMinutes = quantity * timePerUnit;
-        const totalDurationMs = totalDurationMinutes * 60 * 1000;
-        
-        // Ajustar para dias úteis/turnos (Simplificado: dividir por horas do dia)
-        // Se duração > dia, estende.
-        // Aqui vamos plotar em tempo corrido, mas visualmente mapear para dias.
+            if (isBatchStation || prevIsBatch) {
+                // Transição envolvendo Lote: Sequencial (Espera terminar o anterior)
+                // Se atual é lote: espera acumular. Se anterior era lote: libera tudo de uma vez.
+                startTime = prevItem.end;
+            } else {
+                // Transição Unitário -> Unitário: Pipeline (Sobreposição)
+                const prevStationTimeObj = stationTimes.find((st: StationTime) => st.stationId === prevStation.id);
+                const prevCycleTime = prevStationTimeObj?.timePerUnit || 10;
+                
+                // 1. Constraint de Início (Head): Esperar a primeira peça chegar
+                const lagMinutes = prevCycleTime * ratio;
+                const lagMs = lagMinutes * 60 * 1000;
+                const startByHead = prevItem.start + lagMs;
+
+                // 2. Constraint de Fim (Tail): Não terminar antes da última peça chegar (evitar starvation)
+                // Se o processo atual for mais rápido que o anterior, ele deve começar mais tarde para terminar junto/depois.
+                // Fim Atual >= Fim Anterior + Tempo Ciclo Atual (aproximado)
+                // Início Atual + Duração >= Fim Anterior
+                const startByTail = prevItem.end - totalDurationMs + (timePerUnit * 60 * 1000);
+
+                // O início efetivo deve respeitar ambas as restrições
+                startTime = Math.max(startByHead, startByTail);
+            }
+        }
         
         const endTime = startTime + totalDurationMs;
 
