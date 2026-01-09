@@ -52,6 +52,7 @@ export interface Project {
   status: ProjectStatus;
   winding_specs?: WindingSpecs;
   station_times?: StationTime[];
+  documents?: ProductionDocument[]; // ✅ NOVO
   created_at: string;
   updated_at: string;
 }
@@ -82,6 +83,7 @@ export interface APIProject {
   status: ProjectStatus;
   windingSpecs?: WindingSpecs;
   stationTimes?: StationTime[];
+  documents?: ProductionDocument[]; // ✅ NOVO
 }
 
 /**
@@ -165,6 +167,7 @@ export interface APIProductionOrder {
   projectId: string;
   orderNumber: string;
   quantityPieces: number;
+  producedQuantity?: number; // ✅ NOVO
   status: 'planned' | 'released' | 'in-progress' | 'completed' | 'cancelled' | 'paused';
   startDate?: string;
   dueDate?: string;
@@ -294,6 +297,14 @@ export interface StationTime {
   stationName: string;
   timePerUnit: number; // minutes per unit
   setupTime?: number; // minutes
+}
+
+export interface ProductionDocument {
+  id: string;
+  title: string;
+  type: 'PDF' | 'Image' | 'Link' | 'Video';
+  url: string;
+  category: 'Ordem de Produção' | 'Desenho Técnico' | 'Instrução de Trabalho' | 'Procedimento' | 'Outro';
 }
 
 /**
@@ -556,6 +567,7 @@ export interface CreateProjectDTO {
   target_date?: string;
   winding_specs?: WindingSpecs;
   station_times?: StationTime[];
+  documents?: ProductionDocument[]; // ✅ NOVO
 }
 
 /**
@@ -580,6 +592,7 @@ export interface UpdateProjectDTO {
   status?: ProjectStatus;
   winding_specs?: WindingSpecs;
   station_times?: StationTime[];
+  documents?: ProductionDocument[]; // ✅ NOVO
 }
 
 // ============================================

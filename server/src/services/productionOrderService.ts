@@ -107,7 +107,7 @@ export async function createOrder(data: CreateProductionOrderDTO): Promise<APIPr
 /**
  * Lista OPs de um projeto
  */
-export async function getOrdersByProject(projectId: string): Promise<APIProductionOrder[]> {
+export async function getOrdersByProject(projectId: string, stationId?: string): Promise<APIProductionOrder[]> {
   const { data, error } = await supabase
     .from('production_orders')
     .select('*')
@@ -118,7 +118,37 @@ export async function getOrdersByProject(projectId: string): Promise<APIProducti
     throw new Error(`Erro ao buscar OPs: ${error.message}`);
   }
 
-  return (data || []).map(transformOrder);
+  if (!data || data.length === 0) return [];
+
+  // Buscar logs de produção para calcular quantidades
+  const orderIds = data.map(o => o.id);
+  
+  let logsQuery = supabase
+    .from('production_logs')
+    .select('production_order_id, quantity')
+    .in('production_order_id', orderIds)
+    .eq('action', 'FINISH');
+    
+  // ✅ Filtrar por estação se fornecida
+  if (stationId) {
+    logsQuery = logsQuery.eq('station_id', stationId);
+  }
+
+  const { data: logs } = await logsQuery;
+    
+  // Map counts
+  const productionMap = new Map<string, number>();
+  logs?.forEach(log => {
+      if (log.production_order_id) {
+        const current = productionMap.get(log.production_order_id) || 0;
+        productionMap.set(log.production_order_id, current + (log.quantity || 0));
+      }
+  });
+
+  return (data || []).map(order => ({
+      ...transformOrder(order),
+      producedQuantity: productionMap.get(order.id) || 0
+  }));
 }
 
 /**

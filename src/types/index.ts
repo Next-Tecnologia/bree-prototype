@@ -213,6 +213,7 @@ export interface ProductionOrder {
   projectId: string;
   orderNumber: string;
   quantityPieces: number;
+  producedQuantity?: number; // ✅ NOVO
   status: 'planned' | 'released' | 'in-progress' | 'completed' | 'cancelled' | 'paused';
   startDate?: string;
   dueDate?: string;

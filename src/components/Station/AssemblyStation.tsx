@@ -47,6 +47,7 @@ export function AssemblyStation({
   const [scannedItems, setScannedItems] = useState<string[]>([]);
   const [verificationError, setVerificationError] = useState<string | null>(null);
   const [realProducedCount, setRealProducedCount] = useState(0);
+  const [currentRate, setCurrentRate] = useState(0);
 
   // Filter projects
   const projectsToDisplay = projects || (projectFilter ? MOCK_PROJECTS.filter(projectFilter) : MOCK_PROJECTS.filter(p => p.status === 'in-progress'));
@@ -91,11 +92,27 @@ export function AssemblyStation({
   // Reset
   useEffect(() => {
     setProcessedCount(0);
+    setRealProducedCount(0);
+    setCurrentRate(0);
     setIsAssembling(false);
     setScannedItems([]);
     setCurrentSerialNumber(null);
     logic.stopTimer();
   }, [logic.selectedProject]);
+
+  // ✅ Calcular ritmo (Snapshot) - Modelo Bobinagem
+  useEffect(() => {
+    if (realProducedCount > 0 && logic.sessionStartTime) {
+        const elapsed = (Date.now() - logic.sessionStartTime.getTime()) / 1000;
+        // Evitar divisão por zero ou números muito pequenos
+        if (elapsed > 1) {
+            const rate = (realProducedCount / elapsed) * 3600;
+            setCurrentRate(rate);
+        }
+    } else {
+        setCurrentRate(0);
+    }
+  }, [realProducedCount, logic.sessionStartTime]);
 
   const itemsNeeded = logic.selectedProject ? itemsPerContainer(logic.selectedProject) : 0;
 
@@ -200,10 +217,11 @@ export function AssemblyStation({
   };
 
   // Metrics
-  const totalSeconds = logic.getElapsedSeconds();
-  // Calcular taxa real: núcleos produzidos por hora
-  const currentRate = totalSeconds > 0 ? (realProducedCount / totalSeconds) * 3600 : 0;
-  const targetRate = 4; // 4 núcleos por hora como meta
+  // Meta Dinâmica: Baseada no tempo padrão do projeto
+  const stationTime = logic.selectedProject?.stationTimes?.find(st => st.stationId === stationId);
+  const timePerUnit = stationTime?.timePerUnit || 15; // Fallback 15 min se não definido
+  const targetRate = timePerUnit > 0 ? 60 / timePerUnit : 0;
+  
   const availableToAssemble = logic.selectedProject && availableItemsCount ? availableItemsCount(logic.selectedProject) : 0;
   
   // Calcular total de núcleos esperados

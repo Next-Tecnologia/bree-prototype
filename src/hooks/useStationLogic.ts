@@ -15,6 +15,7 @@ export function useStationLogic() {
   
   // Timer State
   const [startTime, setStartTime] = useState<Date | null>(null);
+  const [sessionStartTime, setSessionStartTime] = useState<Date | null>(null); // ✅ NOVO: Tempo de início da sessão
   const [accumulatedTime, setAccumulatedTime] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
 
@@ -73,6 +74,7 @@ export function useStationLogic() {
       setSelectedOP(op);
       setCurrentStationId(stationId);
       setStartTime(new Date());
+      setSessionStartTime(new Date()); // ✅ Definir início da sessão
       setAccumulatedTime(0);
       setIsPaused(false);
       setFlowStep('operation');
@@ -148,6 +150,7 @@ export function useStationLogic() {
       setItemSequence(sequence);
       setSelectedProject(project);
       setStartTime(new Date());
+      setSessionStartTime(new Date()); // ✅ Definir início da sessão
       setAccumulatedTime(0);
       setIsPaused(false);
       setFlowStep('operation');
@@ -253,6 +256,7 @@ export function useStationLogic() {
     setScannedItemCode(null);
     setItemSequence(null);
     setStartTime(null);
+    setSessionStartTime(null); // ✅ Limpar início da sessão
     setAccumulatedTime(0);
     setIsPaused(false);
     setSessionId(null);
@@ -346,6 +350,7 @@ export function useStationLogic() {
     setScannedItemCode,
     itemSequence,
     startTime,
+    sessionStartTime, // ✅ Expor início da sessão
     accumulatedTime,
     isPaused,
     sessionId,
@@ -356,8 +361,10 @@ export function useStationLogic() {
     setSelectedProject,
     setSelectedMachine,
     setStartTime,
+    setSessionStartTime, // ✅ Expor setter
     setAccumulatedTime,
     setCurrentStationId,
+    setSelectedOP, // ✅ Expor setter da OP
     
     selectedOP,
     handleOperatorSelect,

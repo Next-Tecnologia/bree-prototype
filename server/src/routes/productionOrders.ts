@@ -35,7 +35,8 @@ router.get('/', async (req, res) => {
  */
 router.get('/project/:projectId', async (req, res) => {
   try {
-    const orders = await productionOrderService.getOrdersByProject(req.params.projectId);
+    const { stationId } = req.query;
+    const orders = await productionOrderService.getOrdersByProject(req.params.projectId, stationId as string);
     res.json(orders);
   } catch (error: any) {
     res.status(400).json({ error: error.message });

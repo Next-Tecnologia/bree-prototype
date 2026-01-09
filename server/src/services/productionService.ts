@@ -79,6 +79,23 @@ export async function startSession(data: StartSessionDTO): Promise<SessionRespon
     projectUuid = project.id;
     console.log(`✅ Projeto encontrado: ${project.pi_number}-${project.item} (${project.model})`);
   }
+
+  // ✅ Atualizar status da OP para in-progress se estiver planned
+  if (data.productionOrderId) {
+    const { error: opError } = await supabase
+      .from('production_orders')
+      .update({ 
+        status: 'in-progress', 
+        start_date: new Date().toISOString(),
+        updated_at: new Date().toISOString()
+      })
+      .eq('id', data.productionOrderId)
+      .eq('status', 'planned'); // Apenas se estiver planned
+      
+    if (opError) {
+       console.warn('Aviso: Não foi possível atualizar status da OP:', opError.message);
+    }
+  }
   
     // ✅ NOVO: Criar registro na tabela production_sessions
   const { error: sessionError } = await supabase
@@ -774,6 +791,7 @@ export async function getActiveSessions(operatorId: string) {
       station_id,
       machine_id,
       project_id,
+      production_order_id,
       start_time,
       last_heartbeat,
       session_status,

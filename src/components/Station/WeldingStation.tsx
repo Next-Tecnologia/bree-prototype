@@ -23,7 +23,9 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
   const inputRef = useRef<HTMLInputElement>(null);
   
   // Local State
-  const [processedCount, setProcessedCount] = useState(0);
+  const [processedCount, setProcessedCount] = useState(0); // Total histórico do projeto
+  const [sessionProcessedCount, setSessionProcessedCount] = useState(0); // Produção apenas desta sessão
+  const [currentRate, setCurrentRate] = useState(0); // Ritmo snapshot
   const [isWelding, setIsWelding] = useState(false);
   
   const [itemInput, setItemInput] = useState('');
@@ -33,6 +35,20 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
   // ✅ NOVO: Estado para fila real do backend
   const [queueData, setQueueData] = useState<any[]>([]);
   const [isLoadingQueue, setIsLoadingQueue] = useState(false);
+
+  // ✅ Calcular ritmo (Snapshot) - Igual à Bobinagem
+  useEffect(() => {
+    if (sessionProcessedCount > 0 && logic.sessionStartTime) {
+        const elapsed = (Date.now() - logic.sessionStartTime.getTime()) / 1000;
+        // Evitar divisão por zero ou números muito pequenos
+        if (elapsed > 1) {
+            const rate = (sessionProcessedCount / elapsed) * 3600;
+            setCurrentRate(rate);
+        }
+    } else {
+        setCurrentRate(0);
+    }
+  }, [sessionProcessedCount, logic.sessionStartTime]); // Atualiza apenas quando a quantidade muda
 
   // ✅ NOVO: Buscar produção real do backend ao carregar
   useEffect(() => {
@@ -45,7 +61,7 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
             stationId,
           });
           
-          // ✅ Contar apenas registros de FINISH com status OK e quantidade positiva
+          // Total do projeto
           const total = history
             .filter((log: any) => 
               log.action === 'FINISH' && 
@@ -54,8 +70,19 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
             )
             .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
           
-          console.log(`📊 Produção total carregada de ${stationId}:`, total);
+          // Total desta sessão
+          const sessionTotal = history
+            .filter((log: any) => 
+              log.action === 'FINISH' && 
+              log.status === 'OK' &&
+              log.quantity > 0 &&
+              log.session_id === logic.sessionId
+            )
+            .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
+
+          console.log(`📊 Produção carregada ${stationId} - Total: ${total}, Sessão: ${sessionTotal}`);
           setProcessedCount(total);
+          setSessionProcessedCount(sessionTotal);
         } catch (error) {
           console.error('❌ Erro ao buscar produção:', error);
         }
@@ -107,6 +134,8 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
   // Reset local state on project change
   useEffect(() => {
     setProcessedCount(0);
+    setSessionProcessedCount(0);
+    setCurrentRate(0);
     setIsWelding(false);
     setCurrentItem(null);
     logic.stopTimer();
@@ -198,7 +227,9 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
           )
           .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
         
+        // Atualizar contadores
         setProcessedCount(total);
+        setSessionProcessedCount(prev => prev + 1); // Incremento local para resposta rápida do ritmo
         
         // Agora inicia a próxima bobina automaticamente
         setCurrentItem(scannedCode);
@@ -288,7 +319,9 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
         )
         .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
       
+      // Atualizar contadores
       setProcessedCount(total);
+      setSessionProcessedCount(prev => prev + 1); // Incremento local para resposta rápida do ritmo
       
       // Atualizar UI apenas após sucesso
       setIsWelding(false);
@@ -306,9 +339,10 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
   };
 
   // Calculations
-  const totalSeconds = logic.getElapsedSeconds();
-  const currentRate = totalSeconds > 0 ? processedCount / (totalSeconds / 3600) : 0;
-  const targetRate = 5;
+  // Meta Dinâmica: Baseada no tempo padrão do projeto (Ciclo em minutos)
+  const stationTime = logic.selectedProject?.stationTimes?.find(st => st.stationId === stationId);
+  const timePerUnit = stationTime?.timePerUnit || 10; // Fallback 10 min se não definido
+  const targetRate = timePerUnit > 0 ? 60 / timePerUnit : 0;
   
   // ✅ CORRIGIDO: Usar fila real do backend
   const waitingCount = queueData.length;

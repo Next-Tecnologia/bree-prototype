@@ -6,6 +6,7 @@ interface ActiveSession {
   station_id: string;
   machine_id: string;
   project_id: string;
+  production_order_id?: string; // ✅ Adicionado
   timestamp: string;
   totalProduced: number;
   stations: { name: string };

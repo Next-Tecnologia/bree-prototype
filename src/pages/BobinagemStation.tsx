@@ -36,15 +36,15 @@ export function BobinagemStationV2() {
 
   // ✅ Atualizar ritmo apenas quando a quantidade muda (Snapshot)
   useEffect(() => {
-    if (coilCount > 0) {
-        const elapsed = logic.getElapsedSeconds();
+    if (coilCount > 0 && logic.sessionStartTime) {
+        const elapsed = (Date.now() - logic.sessionStartTime.getTime()) / 1000;
         // Evitar divisão por zero ou números muito pequenos que geram taxas irreais
         if (elapsed > 1) {
             const rate = (coilCount / elapsed) * 3600;
             setCurrentRate(rate);
         }
     }
-  }, [coilCount]); // Dependência exclusiva em coilCount garante que não atualiza com o tempo (não decai)
+  }, [coilCount, logic.sessionStartTime]); // Dependência exclusiva em coilCount garante que não atualiza com o tempo (não decai)
 
   // Gerenciar cooldown
   useEffect(() => {
@@ -167,19 +167,19 @@ export function BobinagemStationV2() {
       
       <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
          <ProjectMonitor 
-            label="Bobinas Produzidas"
+            label="Bobinas Produzidas (OP)"
             type="coils"
-            completed={(logic.selectedProject?.producedCoils || 0) + coilCount} 
-            total={logic.selectedProject?.totalCoils || 0} 
+            completed={(logic.selectedOP?.producedQuantity || 0) + coilCount} 
+            total={(logic.selectedOP?.quantityPieces || 0) * (logic.selectedProject?.specifications.coilsPerCapacitor || 1)} 
          />
       </div>
 
       <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
          <ProjectMonitor 
-            label="Capacitores Prontos"
+            label="Capacitores Prontos (OP)"
             type="capacitors"
-            completed={Math.floor(((logic.selectedProject?.producedCoils || 0) + coilCount) / (logic.selectedProject?.specifications.coilsPerCapacitor || 1))} 
-            total={Math.floor((logic.selectedProject?.totalCoils || 0) / (logic.selectedProject?.specifications.coilsPerCapacitor || 1))} 
+            completed={Math.floor(((logic.selectedOP?.producedQuantity || 0) + coilCount) / (logic.selectedProject?.specifications.coilsPerCapacitor || 1))} 
+            total={logic.selectedOP?.quantityPieces || 0} 
          />
       </div>
     </>

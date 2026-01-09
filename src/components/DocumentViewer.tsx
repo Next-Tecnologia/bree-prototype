@@ -1,6 +1,6 @@
 import { useState, useEffect } from 'react';
 import { FileText, X, ExternalLink, Settings, Maximize2, Minimize2, Video } from 'lucide-react';
-import { ProductionDocument, WindingSpecs } from '../types';
+import { ProductionDocument, WindingSpecs, Project } from '../types';
 import { ProcessSpecs } from './ProcessSpecs';
 import { CapacitorFeatures } from './CapacitorFeatures';
 import { API_URL } from '../services/api';
@@ -8,13 +8,14 @@ import { API_URL } from '../services/api';
 interface DocumentViewerProps {
   documents: ProductionDocument[];
   specs?: WindingSpecs;
+  project?: Project;
   isOpen: boolean;
   onClose: () => void;
 }
 
 type ViewerItem = ProductionDocument | { id: string; title: string; type: 'SPECS'; category: string; url: string };
 
-export function DocumentViewer({ documents, specs, isOpen, onClose }: DocumentViewerProps) {
+export function DocumentViewer({ documents, specs, project, isOpen, onClose }: DocumentViewerProps) {
   const [selectedItem, setSelectedItem] = useState<ViewerItem | null>(null);
   const [isFullScreen, setIsFullScreen] = useState(false);
 

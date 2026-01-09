@@ -131,14 +131,15 @@ export function StationLayout({
   useEffect(() => {
     if (logic.flowStep === 'select-op' && logic.selectedProject) {
       console.log('🔄 Buscando OPs para o projeto:', logic.selectedProject.id);
-      api.productionOrders.getByProject(logic.selectedProject.id!)
+      // ✅ Passar stationId para buscar progresso específico desta estação
+      api.productionOrders.getByProject(logic.selectedProject.id!, stationId)
         .then(ops => {
           console.log('✅ OPs encontradas:', ops);
           setProjectOPs(ops);
         })
         .catch(err => console.error('❌ Erro ao buscar OPs:', err));
     }
-  }, [logic.flowStep, logic.selectedProject]);
+  }, [logic.flowStep, logic.selectedProject, stationId]);
 
   // ✅ NOVO: Atualizar dados automaticamente ao voltar para tela de seleção
   useEffect(() => {
@@ -625,24 +626,56 @@ export function StationLayout({
 
                   <div className="grid grid-cols-1 gap-4">
                     {projectOPs.length > 0 ? (
-                      projectOPs.map((op: any) => (
+                      projectOPs.map((op: any) => {
+                        const coilsPerCap = logic.selectedProject?.specifications?.coilsPerCapacitor || 1;
+                        const totalCoils = (op.quantityPieces || 0) * coilsPerCap;
+                        const produced = op.producedQuantity || 0;
+                        const progress = totalCoils > 0 ? Math.min(100, Math.round((produced / totalCoils) * 100)) : 0;
+                        const isCompleted = progress >= 100;
+
+                        return (
                         <button 
                           key={op.id} 
-                          onClick={() => logic.handleOPSelect(op, stationId)} 
-                          className="w-full bg-[#1a1a1a] p-6 rounded-xl text-left hover:bg-[#222] transition-all border-2 border-[#3a3a3a] hover:border-[#00ff88] group relative overflow-hidden"
+                          onClick={() => !isCompleted && logic.handleOPSelect(op, stationId)} 
+                          disabled={isCompleted}
+                          className={`w-full bg-[#1a1a1a] p-6 rounded-xl text-left transition-all border-2 group relative overflow-hidden ${
+                            isCompleted 
+                              ? 'border-[#3a3a3a] opacity-60 cursor-not-allowed' 
+                              : 'border-[#3a3a3a] hover:border-[#00ff88] hover:bg-[#222]'
+                          }`}
                         >
-                          <div className="flex justify-between items-center">
+                          <div className="flex justify-between items-center mb-4">
                             <div>
                               <div className="flex items-baseline gap-3 mb-1">
-                                 <span className="text-2xl font-bold font-mono text-[#00ff88]">{op.orderNumber}</span>
+                                 <span className={`text-2xl font-bold font-mono ${isCompleted ? 'text-[#888]' : 'text-[#00ff88]'}`}>
+                                    {op.orderNumber}
+                                 </span>
                               </div>
-                              <div className="text-[#a0a0a0] text-sm">Quantidade: <span className="text-white font-bold">{op.quantityPieces}</span></div>
-                              <div className="text-[#a0a0a0] text-sm">Status: <span className="text-white capitalize">{op.status}</span></div>
+                              <div className="text-[#a0a0a0] text-sm">
+                                Meta: <span className="text-white font-bold">{op.quantityPieces} Capacitores</span> ({totalCoils} Bobinas)
+                              </div>
+                              <div className="text-[#a0a0a0] text-sm flex items-center gap-2">
+                                Status: <span className={`capitalize ${op.status === 'in-progress' ? 'text-[#ffd700]' : 'text-white'}`}>{op.status}</span>
+                              </div>
                             </div>
-                            <div className="text-xl font-bold text-white">Iniciar</div>
+                            <div className={`text-xl font-bold ${isCompleted ? 'text-[#00ff88]' : 'text-white'}`}>
+                                {isCompleted ? 'Concluído' : 'Iniciar'}
+                            </div>
+                          </div>
+                          
+                          {/* Barra de Progresso */}
+                          <div className="w-full bg-[#333] h-3 rounded-full overflow-hidden">
+                             <div 
+                                className={`h-full transition-all duration-500 ${isCompleted ? 'bg-[#00ff88]' : 'bg-[#ffd700]'}`} 
+                                style={{ width: `${progress}%` }}
+                             />
+                          </div>
+                          <div className="flex justify-between text-xs mt-1 text-[#a0a0a0]">
+                             <span>{produced} / {totalCoils} Bobinas</span>
+                             <span>{progress}%</span>
                           </div>
                         </button>
-                      ))
+                      )})
                     ) : (
                       <div className="text-center py-8 text-[#a0a0a0] bg-[#1a1a1a] rounded-lg border-2 border-dashed border-[#3a3a3a]">
                         <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
@@ -724,6 +757,7 @@ export function StationLayout({
        <DocumentViewer 
           documents={allDocs}
           specs={logic.selectedProject?.windingSpecs}
+          project={logic.selectedProject || undefined}
           isOpen={isDocsOpen}
           onClose={() => setIsDocsOpen(false)}
        />
@@ -771,12 +805,39 @@ export function StationLayout({
                logic.setSelectedProject(project);
                logic.setSelectedMachine(machineToUse || null);
                logic.setCurrentStationId(session.station_id);
+
+               // ✅ NOVO: Restaurar Ordem de Produção (se houver)
+               if (session.production_order_id) {
+                  api.productionOrders.getByProject(project.id!)
+                    .then(ops => {
+                        const op = ops.find((o: any) => o.id === session.production_order_id);
+                        if (op) {
+                            // Calcular quantidade inicial (Total do Banco - Produzido na Sessão)
+                            // Isso evita contagem dupla quando somamos o contador da sessão
+                            const initial = (op.producedQuantity || 0) - (session.totalProduced || 0);
+                            
+                            console.log('🔄 Restaurando OP:', {
+                                op: op.orderNumber,
+                                totalDB: op.producedQuantity,
+                                session: session.totalProduced,
+                                initialCalculated: initial
+                            });
+
+                            logic.setSelectedOP({
+                                ...op,
+                                producedQuantity: initial < 0 ? 0 : initial
+                            });
+                        }
+                    })
+                    .catch(err => console.error("❌ Erro ao restaurar OP:", err));
+               }
                
                // NÃO calcular tempo acumulado - deixar zerado
                logic.setAccumulatedTime(0);
                
                // Usar o timestamp ORIGINAL da sessão como startTime
                logic.setStartTime(new Date(session.timestamp));
+               logic.setSessionStartTime(new Date(session.timestamp)); // ✅ Restaurar início da sessão
                
                // ✅ NOVO: Disparar evento customizado com totalProduced
                // Isso permite que as estações recuperem o contador de produção

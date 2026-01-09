@@ -42,6 +42,7 @@ function transformProjectToCamelCase(project: any): APIProject {
     priority: project.priority,
     status: project.status,
     windingSpecs: project.winding_specs,
+    documents: project.documents, // ✅ Mapear documentos
     stationTimes: project.station_times
   };
 }
@@ -154,6 +155,7 @@ export async function createProject(data: CreateProjectDTO): Promise<APIProject>
       target_date: data.target_date,
       status: 'planned',
       winding_specs: data.winding_specs,
+      documents: data.documents, // ✅ Salvar documentos
       station_times: data.station_times
     })
     .select()
@@ -187,6 +189,7 @@ export async function updateProject(id: string, data: UpdateProjectDTO): Promise
       target_date: data.target_date,
       status: data.status,
       winding_specs: data.winding_specs,
+      documents: data.documents, // ✅ Atualizar documentos
       station_times: data.station_times,
       updated_at: new Date().toISOString()
     })

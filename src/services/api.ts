@@ -770,8 +770,8 @@ export const api = {
         body: JSON.stringify(data),
       }),
 
-    getByProject: (projectId: string) => 
-      fetchAPI(`${API_URL}/api/production-orders/project/${projectId}`),
+    getByProject: (projectId: string, stationId?: string) => 
+      fetchAPI(`${API_URL}/api/production-orders/project/${projectId}${stationId ? `?stationId=${stationId}` : ''}`),
 
     getAll: () => 
       fetchAPI(`${API_URL}/api/production-orders`),
