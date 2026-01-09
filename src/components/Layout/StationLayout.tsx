@@ -53,6 +53,7 @@ export function StationLayout({
   const [operators, setOperators] = useState<Operator[]>([]);
   const [machines, setMachines] = useState<Machine[]>([]);
   const [backendProjects, setBackendProjects] = useState<Project[]>([]);
+  const [projectOPs, setProjectOPs] = useState<any[]>([]); // OPs do projeto selecionado
   const [currentStation, setCurrentStation] = useState<Station | null>(null);
   const [isLoadingData, setIsLoadingData] = useState(false);
 
@@ -125,6 +126,19 @@ export function StationLayout({
   useEffect(() => {
     fetchData();
   }, [stationId]);
+
+  // Buscar OPs quando um projeto é selecionado
+  useEffect(() => {
+    if (logic.flowStep === 'select-op' && logic.selectedProject) {
+      console.log('🔄 Buscando OPs para o projeto:', logic.selectedProject.id);
+      api.productionOrders.getByProject(logic.selectedProject.id!)
+        .then(ops => {
+          console.log('✅ OPs encontradas:', ops);
+          setProjectOPs(ops);
+        })
+        .catch(err => console.error('❌ Erro ao buscar OPs:', err));
+    }
+  }, [logic.flowStep, logic.selectedProject]);
 
   // ✅ NOVO: Atualizar dados automaticamente ao voltar para tela de seleção
   useEffect(() => {
@@ -537,7 +551,7 @@ export function StationLayout({
                       projectsToDisplay.map((project: Project) => (
                         <button 
                           key={`${project.piNumber}-${project.item}`} 
-                          onClick={() => logic.handleProjectSelect(project, stationId)} 
+                          onClick={() => logic.handleProjectSelect(project)} 
                           className="w-full bg-[#1a1a1a] p-6 rounded-xl text-left hover:bg-[#222] transition-all border-2 border-[#3a3a3a] hover:border-[#00ff88] group relative overflow-hidden"
                         >
                           <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
@@ -562,7 +576,7 @@ export function StationLayout({
                                    <div className="text-sm text-[#a0a0a0]">Concluído</div>
                                  </>
                                ) : (
-                                 <div className="text-xl font-bold text-white">Iniciar</div>
+                                 <div className="text-xl font-bold text-white">Selecionar</div>
                                )}
                             </div>
                           </div>
@@ -581,6 +595,67 @@ export function StationLayout({
                     className="w-full mt-6 bg-[#3a3a3a] text-[#a0a0a0] hover:text-white py-4 rounded-xl font-bold hover:bg-[#444] transition-colors"
                   >
                     VOLTAR
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 2c: Select OP */}
+            {logic.flowStep === 'select-op' && (
+              <div className="max-w-4xl mx-auto w-full space-y-6 animate-fade-in">
+                <div className="bg-[#2a2a2a] p-6 rounded-xl border border-[#3a3a3a]">
+                  <div className="bg-[#1a1a1a] p-4 rounded-lg mb-6 border border-[#3a3a3a] flex justify-between items-center">
+                    <div className="text-[#a0a0a0]">
+                      Sessão iniciada por <span className="text-white font-bold">{logic.selectedOperator?.name}</span> 
+                      {!hideMachineSelection && (
+                          <> na <span className="text-white font-bold">{logic.selectedMachine?.name}</span></>
+                      )}
+                    </div>
+                  </div>
+
+                  <h2 className="text-2xl font-bold mb-4 flex items-center gap-2 text-white">
+                    <FileText className="w-8 h-8 text-[#00ff88]" />
+                    Selecionar Ordem de Produção
+                  </h2>
+                  
+                  <div className="mb-4 p-4 bg-[#1a1a1a] rounded-lg border border-[#333]">
+                     <div className="text-sm text-[#a0a0a0]">Projeto Selecionado:</div>
+                     <div className="text-xl font-bold text-white">{logic.selectedProject?.piNumber}-{logic.selectedProject?.item} ({logic.selectedProject?.model})</div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4">
+                    {projectOPs.length > 0 ? (
+                      projectOPs.map((op: any) => (
+                        <button 
+                          key={op.id} 
+                          onClick={() => logic.handleOPSelect(op, stationId)} 
+                          className="w-full bg-[#1a1a1a] p-6 rounded-xl text-left hover:bg-[#222] transition-all border-2 border-[#3a3a3a] hover:border-[#00ff88] group relative overflow-hidden"
+                        >
+                          <div className="flex justify-between items-center">
+                            <div>
+                              <div className="flex items-baseline gap-3 mb-1">
+                                 <span className="text-2xl font-bold font-mono text-[#00ff88]">{op.orderNumber}</span>
+                              </div>
+                              <div className="text-[#a0a0a0] text-sm">Quantidade: <span className="text-white font-bold">{op.quantityPieces}</span></div>
+                              <div className="text-[#a0a0a0] text-sm">Status: <span className="text-white capitalize">{op.status}</span></div>
+                            </div>
+                            <div className="text-xl font-bold text-white">Iniciar</div>
+                          </div>
+                        </button>
+                      ))
+                    ) : (
+                      <div className="text-center py-8 text-[#a0a0a0] bg-[#1a1a1a] rounded-lg border-2 border-dashed border-[#3a3a3a]">
+                        <FileText className="w-12 h-12 mx-auto mb-3 opacity-50" />
+                        <p>Nenhuma OP disponível para este projeto.</p>
+                      </div>
+                    )}
+                  </div>
+
+                  <button 
+                    onClick={() => logic.setFlowStep('select-project')} 
+                    className="w-full mt-6 bg-[#3a3a3a] text-[#a0a0a0] hover:text-white py-4 rounded-xl font-bold hover:bg-[#444] transition-colors"
+                  >
+                    VOLTAR PARA PROJETOS
                   </button>
                 </div>
               </div>

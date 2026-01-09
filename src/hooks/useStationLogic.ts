@@ -1,14 +1,15 @@
 import { useState, useEffect } from 'react';
-import { Operator, Machine, Project } from '../types';
+import { Operator, Machine, Project, ProductionOrder } from '../types';
 import { api } from '../services/api';
 
-export type FlowStep = 'select-operator' | 'select-project' | 'scan-item' | 'operation';
+export type FlowStep = 'select-operator' | 'select-project' | 'select-op' | 'scan-item' | 'operation';
 
 export function useStationLogic() {
   const [flowStep, setFlowStep] = useState<FlowStep>('select-operator');
   const [selectedOperator, setSelectedOperator] = useState<Operator | null>(null);
   const [selectedMachine, setSelectedMachine] = useState<Machine | null>(null);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [selectedOP, setSelectedOP] = useState<ProductionOrder | null>(null);
   const [scannedItemCode, setScannedItemCode] = useState<string | null>(null);
   const [itemSequence, setItemSequence] = useState<number | null>(null);
   
@@ -34,67 +35,53 @@ export function useStationLogic() {
     }
   };
 
-  const handleProjectSelect = async (project: Project, stationId: string) => {
-    console.log('🎯 [handleProjectSelect] INÍCIO', {
-      project: `${project.piNumber}-${project.item}`,
-      stationId,
-      selectedOperator: selectedOperator?.id,
-      selectedMachine: selectedMachine?.id
+  const handleProjectSelect = (project: Project) => {
+    console.log('🎯 [handleProjectSelect] Projeto selecionado:', `${project.piNumber}-${project.item}`);
+    setSelectedProject(project);
+    setFlowStep('select-op');
+  };
+
+  const handleOPSelect = async (op: ProductionOrder, stationId: string) => {
+    console.log('🎯 [handleOPSelect] INÍCIO', {
+      op: op.orderNumber,
+      stationId
     });
-    
-    // ✅ CRÍTICO: NÃO avançar para operação até sessão ser criada
-    // Manter no estado atual durante o processo
-    
-    // Iniciar sessão no backend PRIMEIRO
+
+    if (!selectedProject) return;
+
+    // Iniciar sessão no backend
     const sessionData = {
       stationId,
       operatorId: selectedOperator!.id,
       machineId: selectedMachine?.id,
-      projectId: `${project.piNumber}-${project.item}`,
+      projectId: `${selectedProject.piNumber}-${selectedProject.item}`,
+      productionOrderId: op.id
     };
-    
-    console.log('🔄 [handleProjectSelect] Iniciando sessão no backend...', sessionData);
-    
+
+    console.log('🔄 [handleOPSelect] Iniciando sessão no backend...', sessionData);
+
     try {
       const response = await api.production.startSession(sessionData);
       
-      console.log('📥 [handleProjectSelect] Resposta recebida:', response);
-      
-      // Verificar se recebeu o sessionId
       if (!response.sessionId && !response.id) {
-        console.error('❌ [handleProjectSelect] ERRO CRÍTICO: Backend não retornou sessionId!', response);
-        alert(`❌ Erro ao iniciar sessão:\n\nO servidor não retornou um ID de sessão válido.\n\nPor favor, verifique:\n- Conexão com o servidor\n- Se o projeto ${project.piNumber}-${project.item} existe no banco de dados`);
-        return; // Não avança
+        throw new Error('Backend não retornou sessionId');
       }
       
       const sessionId = response.sessionId || response.id;
-      console.log('✅ [handleProjectSelect] SessionId recebido:', sessionId);
       
-      // ✅ AGORA SIM: Com sessão criada, atualizar estados
       setSessionId(sessionId);
-      setSelectedProject(project);
+      setSelectedOP(op);
       setCurrentStationId(stationId);
       setStartTime(new Date());
       setAccumulatedTime(0);
       setIsPaused(false);
       setFlowStep('operation');
       
-      console.log('✅ [handleProjectSelect] Sessão iniciada com sucesso!', {
-        sessionId,
-        project: `${project.piNumber}-${project.item}`,
-        flowStep: 'operation'
-      });
+      console.log('✅ [handleOPSelect] Sessão iniciada:', sessionId);
       
     } catch (error: any) {
-      console.error('❌ [handleProjectSelect] Erro ao iniciar sessão:', error);
-      console.error('❌ [handleProjectSelect] Stack trace:', error.stack);
-      
-      // Mostrar erro detalhado para o usuário
-      const errorMessage = error?.message || 'Erro desconhecido ao iniciar sessão';
-      alert(`❌ Erro ao iniciar sessão:\n\n${errorMessage}\n\nPor favor:\n1. Verifique sua conexão com a internet\n2. Certifique-se de que o servidor está rodando (porta 3001)\n3. Verifique se o projeto existe no banco de dados\n\nDetalhes técnicos:\n${error.stack || error.toString()}`);
-      
-      // NÃO avança para operação em caso de erro
-      console.log('❌ [handleProjectSelect] Operação cancelada devido ao erro');
+      console.error('❌ [handleOPSelect] Erro:', error);
+      alert(`Erro ao iniciar sessão: ${error.message}`);
     }
   };
 
@@ -323,6 +310,7 @@ export function useStationLogic() {
       stationId: currentStationId,
       operatorId: selectedOperator.id,
       projectId: `${selectedProject.piNumber}-${selectedProject.item}`,
+      productionOrderId: selectedOP?.id,
       action: 'FINISH' as const,
       quantity,
       status,
@@ -371,10 +359,12 @@ export function useStationLogic() {
     setAccumulatedTime,
     setCurrentStationId,
     
+    selectedOP,
     handleOperatorSelect,
     handleMachineSelect,
     handleOperatorMachineNext,
     handleProjectSelect,
+    handleOPSelect,
     handleScanItem,
     handlePause,
     handleResume,

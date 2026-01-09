@@ -201,9 +201,31 @@ export interface Project {
   status: 'in-progress' | 'completed' | 'paused' | 'planned';
   deliveryDate?: Date;
   quantity?: number;
+  quantityPieces?: number;
+  priority?: string;
   stationTimes?: StationTime[];
   documents?: ProductionDocument[];
   windingSpecs?: WindingSpecs;
+}
+
+export interface ProductionOrder {
+  id: string;
+  projectId: string;
+  orderNumber: string;
+  quantityPieces: number;
+  status: 'planned' | 'released' | 'in-progress' | 'completed' | 'cancelled' | 'paused';
+  startDate?: string;
+  dueDate?: string;
+  priority?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+  project?: {
+    piNumber: string;
+    item: string;
+    model: string;
+    customerName: string;
+  };
 }
 export interface StationTime {
   stationId: string;

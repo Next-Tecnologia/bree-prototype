@@ -502,6 +502,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         customer_name: formData.cliente,
         model: formData.codigoCapacitor || 'Custom',
         total_coils: (parseInt(formData.quantidadeProgramada) || 0) * (parseInt(formData.quantidadeBobinas) || 0),
+        quantity_pieces: parseInt(formData.quantidadeProgramada) || 0,
         voltage: formData.tensao,
         capacitance: formData.capacitancia,
         coils_per_capacitor: parseInt(formData.quantidadeBobinas) || 0,

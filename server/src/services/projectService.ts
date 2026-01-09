@@ -38,6 +38,8 @@ function transformProjectToCamelCase(project: any): APIProject {
     startDate: new Date(project.start_date),
     targetDate: project.target_date ? new Date(project.target_date) : undefined,
     deliveryDate: project.delivery_date ? new Date(project.delivery_date) : undefined,
+    quantityPieces: project.quantity_pieces,
+    priority: project.priority,
     status: project.status,
     windingSpecs: project.winding_specs,
     stationTimes: project.station_times
@@ -141,6 +143,7 @@ export async function createProject(data: CreateProjectDTO): Promise<APIProject>
       customer_name: data.customer_name,
       model: data.model,
       total_coils: data.total_coils,
+      quantity_pieces: data.quantity_pieces,
       produced_coils: 0,
       coils_with_fuse_link: 0,
       voltage: data.voltage,

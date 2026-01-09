@@ -47,6 +47,8 @@ export interface Project {
   start_date: string;
   target_date?: string;
   delivery_date?: string;
+  quantity_pieces?: number;
+  priority?: string;
   status: ProjectStatus;
   winding_specs?: WindingSpecs;
   station_times?: StationTime[];
@@ -75,6 +77,8 @@ export interface APIProject {
   startDate: Date;
   targetDate?: Date;
   deliveryDate?: Date;
+  quantityPieces?: number;
+  priority?: string;
   status: ProjectStatus;
   windingSpecs?: WindingSpecs;
   stationTimes?: StationTime[];
@@ -127,12 +131,53 @@ export interface Machine {
 export interface WorkItem {
   id: string;
   project_id?: string;
+  production_order_id?: string;
   item_code: string;
   sequence?: number;
   current_station_id?: string;
   status: WorkItemStatus;
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * Ordem de Produção (OP)
+ */
+export interface ProductionOrder {
+  id: string;
+  project_id: string;
+  order_number: string;
+  quantity_pieces: number;
+  status: 'planned' | 'released' | 'in-progress' | 'completed' | 'cancelled' | 'paused';
+  start_date?: string;
+  due_date?: string;
+  priority?: string;
+  notes?: string;
+  created_at: string;
+  updated_at: string;
+}
+
+/**
+ * Ordem de Produção (API Format)
+ */
+export interface APIProductionOrder {
+  id: string;
+  projectId: string;
+  orderNumber: string;
+  quantityPieces: number;
+  status: 'planned' | 'released' | 'in-progress' | 'completed' | 'cancelled' | 'paused';
+  startDate?: string;
+  dueDate?: string;
+  priority?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+  project?: {
+    piNumber: string;
+    item: string;
+    model: string;
+    customerName: string;
+  };
 }
 
 /**
@@ -399,6 +444,7 @@ export interface StartSessionDTO {
   operatorId: string;
   machineId?: string;
   projectId: string;
+  productionOrderId?: string;
 }
 
 /**
@@ -409,6 +455,7 @@ export interface LogProductionDTO {
   stationId: string;
   operatorId?: string;
   projectId?: string;
+  productionOrderId?: string;
   action: ProductionAction;
   quantity?: number;
   status?: ProductionStatus;
@@ -500,6 +547,7 @@ export interface CreateProjectDTO {
   customer_name: string;
   model: string;
   total_coils: number;
+  quantity_pieces?: number;
   voltage?: string;
   capacitance?: string;
   coils_per_capacitor?: number;
@@ -508,6 +556,17 @@ export interface CreateProjectDTO {
   target_date?: string;
   winding_specs?: WindingSpecs;
   station_times?: StationTime[];
+}
+
+/**
+ * DTO para criar ordem de produção
+ */
+export interface CreateProductionOrderDTO {
+  projectId: string;
+  quantity: number;
+  dueDate?: string;
+  priority?: string;
+  notes?: string;
 }
 
 /**

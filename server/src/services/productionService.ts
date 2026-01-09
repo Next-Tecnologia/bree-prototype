@@ -80,7 +80,7 @@ export async function startSession(data: StartSessionDTO): Promise<SessionRespon
     console.log(`✅ Projeto encontrado: ${project.pi_number}-${project.item} (${project.model})`);
   }
   
-  // ✅ NOVO: Criar registro na tabela production_sessions
+    // ✅ NOVO: Criar registro na tabela production_sessions
   const { error: sessionError } = await supabase
     .from('production_sessions')
     .insert({
@@ -89,6 +89,7 @@ export async function startSession(data: StartSessionDTO): Promise<SessionRespon
       station_id: data.stationId,
       machine_id: data.machineId,
       project_id: projectUuid,
+      production_order_id: data.productionOrderId,
       start_time: startTime,
       last_heartbeat: startTime,
       session_status: 'active'
@@ -107,6 +108,7 @@ export async function startSession(data: StartSessionDTO): Promise<SessionRespon
       operator_id: data.operatorId,
       machine_id: data.machineId,
       project_id: projectUuid,
+      production_order_id: data.productionOrderId,
       action: 'START',
       timestamp: startTime
     })
@@ -280,6 +282,7 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
       station_id: data.stationId,
       operator_id: data.operatorId,
       project_id: projectUuid,
+      production_order_id: data.productionOrderId,
       work_item_id: workItemId,
       action: data.action,
       quantity: data.quantity || 1,

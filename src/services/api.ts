@@ -752,6 +752,36 @@ export const api = {
     getAll: (category?: string) => 
       fetchAPI(`${API_URL}/api/materials${buildQueryParams({ category })}`),
   },
+
+  /**
+   * MÓDULO: ORDENS DE PRODUÇÃO
+   * Gerenciamento de OPs
+   */
+  productionOrders: {
+    create: (data: {
+      projectId: string;
+      quantity: number;
+      dueDate?: string;
+      priority?: string;
+      notes?: string;
+    }) => 
+      fetchAPI(`${API_URL}/api/production-orders`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    getByProject: (projectId: string) => 
+      fetchAPI(`${API_URL}/api/production-orders/project/${projectId}`),
+
+    getAll: () => 
+      fetchAPI(`${API_URL}/api/production-orders`),
+
+    updateStatus: (id: string, status: string) => 
+      fetchAPI(`${API_URL}/api/production-orders/${id}/status`, {
+        method: 'PATCH',
+        body: JSON.stringify({ status }),
+      }),
+  },
 };
 
 /**
