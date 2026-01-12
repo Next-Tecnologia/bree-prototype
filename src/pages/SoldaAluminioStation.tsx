@@ -9,6 +9,7 @@ export function SoldaAluminioStationV2() {
       inputLabel="Código do Núcleo"
       unitLabel="núcleos"
       useScannerForSelection={true}
+      unitType="nucleo" // ✅ Corrigir unidade para núcleos
     />
   );
 }

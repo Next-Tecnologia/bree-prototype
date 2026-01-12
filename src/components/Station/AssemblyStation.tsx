@@ -20,6 +20,8 @@ interface AssemblyStationProps {
   projects?: Project[];
   onAssemblyComplete?: () => void;
   logic?: ReturnType<typeof useStationLogic>; // ✅ Opcional: permitir injeção de lógica externa
+  skipOPSelection?: boolean; // ✅ Nova prop
+  totalIsContainerUnit?: boolean; // ✅ Indica se totalCoils já é a unidade do container (Núcleo)
 }
 
 export function AssemblyStation({ 
@@ -32,7 +34,9 @@ export function AssemblyStation({
   projectFilter, 
   projects, 
   onAssemblyComplete,
-  logic: externalLogic 
+  logic: externalLogic,
+  skipOPSelection,
+  totalIsContainerUnit 
 }: AssemblyStationProps) {
   const internalLogic = useStationLogic();
   const logic = externalLogic || internalLogic;
@@ -46,7 +50,8 @@ export function AssemblyStation({
   const [itemInput, setItemInput] = useState('');
   const [scannedItems, setScannedItems] = useState<string[]>([]);
   const [verificationError, setVerificationError] = useState<string | null>(null);
-  const [realProducedCount, setRealProducedCount] = useState(0);
+  const [sessionProducedCount, setSessionProducedCount] = useState(0); // Para Ritmo
+  const [totalProducedCount, setTotalProducedCount] = useState(0); // Para Progresso Total
   const [currentRate, setCurrentRate] = useState(0);
 
   // Filter projects
@@ -64,13 +69,21 @@ export function AssemblyStation({
           });
           
           // Contar apenas registros de FINISH com quantidade positiva desta sessão
-          const produced = history.filter((log: any) => 
+          const sessionProd = history.filter((log: any) => 
             log.action === 'FINISH' && 
             log.quantity > 0 &&
             (!logic.sessionId || log.session_id === logic.sessionId)
           ).reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
           
-          setRealProducedCount(produced);
+          setSessionProducedCount(sessionProd);
+
+          // Contar total do projeto (Independente da sessão)
+          const totalProd = history.filter((log: any) => 
+            log.action === 'FINISH' && 
+            log.quantity > 0
+          ).reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
+
+          setTotalProducedCount(totalProd);
         } catch (error) {
           console.error('Erro ao buscar produção real:', error);
         }
@@ -92,7 +105,8 @@ export function AssemblyStation({
   // Reset
   useEffect(() => {
     setProcessedCount(0);
-    setRealProducedCount(0);
+    setSessionProducedCount(0);
+    setTotalProducedCount(0);
     setCurrentRate(0);
     setIsAssembling(false);
     setScannedItems([]);
@@ -102,17 +116,17 @@ export function AssemblyStation({
 
   // ✅ Calcular ritmo (Snapshot) - Modelo Bobinagem
   useEffect(() => {
-    if (realProducedCount > 0 && logic.sessionStartTime) {
+    if (sessionProducedCount > 0 && logic.sessionStartTime) {
         const elapsed = (Date.now() - logic.sessionStartTime.getTime()) / 1000;
         // Evitar divisão por zero ou números muito pequenos
         if (elapsed > 1) {
-            const rate = (realProducedCount / elapsed) * 3600;
+            const rate = (sessionProducedCount / elapsed) * 3600;
             setCurrentRate(rate);
         }
     } else {
         setCurrentRate(0);
     }
-  }, [realProducedCount, logic.sessionStartTime]);
+  }, [sessionProducedCount, logic.sessionStartTime]);
 
   const itemsNeeded = logic.selectedProject ? itemsPerContainer(logic.selectedProject) : 0;
 
@@ -225,7 +239,11 @@ export function AssemblyStation({
   const availableToAssemble = logic.selectedProject && availableItemsCount ? availableItemsCount(logic.selectedProject) : 0;
   
   // Calcular total de núcleos esperados
-  const totalNucleos = logic.selectedProject ? Math.floor(logic.selectedProject.totalCoils / itemsNeeded) : 0;
+  // Se totalIsContainerUnit for true, totalCoils já representa o total de núcleos
+  const totalNucleos = logic.selectedProject ? 
+      (totalIsContainerUnit ? logic.selectedProject.totalCoils : Math.floor(logic.selectedProject.totalCoils / itemsNeeded)) 
+      : 0;
+
   // Calcular percentual da barra de progresso para bobinas disponíveis
   const availablePercentage = totalNucleos > 0 ? Math.min((availableToAssemble / totalNucleos) * 100, 100) : 0;
 
@@ -238,7 +256,7 @@ export function AssemblyStation({
          <ProjectMonitor 
             label={`Produção (${containerLabel})`}
             type="coils"
-            completed={realProducedCount} 
+            completed={totalProducedCount} 
             total={totalNucleos} 
          />
       </div>
@@ -266,6 +284,7 @@ export function AssemblyStation({
       logic={logic}
       metrics={Metrics}
       projects={projectsToDisplay}
+      skipOPSelection={skipOPSelection}
     >
         <div className="flex-1 grid grid-cols-1 lg:grid-cols-2 gap-6 h-full min-h-0">
             {/* Left: Action */}

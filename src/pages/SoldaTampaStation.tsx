@@ -9,6 +9,7 @@ export function SoldaTampaStation() {
       inputLabel="Código da Tampa"
       unitLabel="tampas"
       useScannerForSelection={true}
+      unitType="nucleo" // ✅ Corrigir unidade para núcleos/tampas
     />
   );
 }

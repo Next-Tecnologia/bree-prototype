@@ -14,11 +14,23 @@ interface WeldingStationProps {
   inputLabel: string;
   unitLabel: string;
   projectFilter?: (p: Project) => boolean;
+  projects?: Project[];
   useScannerForSelection?: boolean;
   requireManualStart?: boolean;
+  unitType?: 'coil' | 'nucleo'; // ✅ Nova prop para definir unidade
 }
 
-export function WeldingStation({ title, stationId, inputLabel, unitLabel, projectFilter, useScannerForSelection, requireManualStart }: WeldingStationProps) {
+export function WeldingStation({ 
+  title, 
+  stationId, 
+  inputLabel, 
+  unitLabel, 
+  projectFilter, 
+  projects, 
+  useScannerForSelection, 
+  requireManualStart,
+  unitType = 'coil' 
+}: WeldingStationProps) {
   const logic = useStationLogic();
   const inputRef = useRef<HTMLInputElement>(null);
   
@@ -61,12 +73,14 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
             stationId,
           });
           
-          // Total do projeto
+          // Total (OP ou Projeto)
           const total = history
             .filter((log: any) => 
               log.action === 'FINISH' && 
               log.status === 'OK' &&
-              log.quantity > 0
+              log.quantity > 0 &&
+              // Se tiver OP selecionada, filtrar por ela
+              (!logic.selectedOP || log.production_order_id === logic.selectedOP.id)
             )
             .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
           
@@ -222,8 +236,9 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
         const total = history
           .filter((log: any) => 
             log.action === 'FINISH' && 
-            log.status === 'OK' &&
-            log.quantity > 0
+            log.status === 'OK' && 
+            log.quantity > 0 &&
+            (!logic.selectedOP || log.production_order_id === logic.selectedOP.id)
           )
           .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
         
@@ -314,8 +329,9 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
       const total = history
         .filter((log: any) => 
           log.action === 'FINISH' && 
-          log.status === 'OK' &&
-          log.quantity > 0
+          log.status === 'OK' && 
+          log.quantity > 0 &&
+          (!logic.selectedOP || log.production_order_id === logic.selectedOP.id)
         )
         .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
       
@@ -358,7 +374,23 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
             label={`Produção (${unitLabel})`}
             type="coils"
             completed={processedCount} 
-            total={logic.selectedProject?.totalCoils || 0} 
+            total={(() => {
+                const op = logic.selectedOP;
+                const proj = logic.selectedProject;
+                if (!proj) return 0;
+                
+                const coilsPerCap = proj.specifications?.coilsPerCapacitor || 1;
+                
+                if (unitType === 'nucleo') {
+                    // Se unidade é núcleo, não multiplicar (1 Núcleo = 1 Capacitor)
+                    if (op) return op.quantityPieces || 0;
+                    return Math.ceil((proj.totalCoils || 0) / coilsPerCap);
+                } else {
+                    // Se unidade é bobina, multiplicar
+                    if (op) return (op.quantityPieces || 0) * coilsPerCap;
+                    return proj.totalCoils || 0;
+                }
+            })()} 
          />
       </div>
 
@@ -385,6 +417,7 @@ export function WeldingStation({ title, stationId, inputLabel, unitLabel, projec
       stationId={stationId} 
       logic={logic}
       metrics={Metrics}
+      projects={projects}
       hideMachineSelection={true}
       useScannerForSelection={useScannerForSelection}
     >

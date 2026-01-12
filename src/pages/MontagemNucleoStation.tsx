@@ -30,15 +30,51 @@ export function MontagemNucleoStationV2() {
         return acc;
       }, {});
 
-      // 3. Mapear e Filtrar
-      const projectsWithQueue = activeProjects
-        .map((p: Project) => {
-            const count = queueCounts[p.id!] || 0;
-            return { ...p, queueCount: count } as ProjectWithQueue;
-        })
-        .filter(p => p.queueCount > 0); // ✅ Filtro: apenas projetos com itens na fila
+      // 3. Mapear e Filtrar e Buscar Métricas
+      const projectsWithMetrics = await Promise.all(activeProjects.map(async (p: Project) => {
+        const count = queueCounts[p.id!] || 0;
+        
+        // Buscar métricas de produção desta estação para calcular porcentagem correta
+        let effectiveProducedCoils = 0;
+        let effectiveTotalCoils = p.totalCoils || 0;
 
-      setProjects(projectsWithQueue);
+        try {
+            const coilsPerCap = p.specifications.coilsPerCapacitor || 1;
+            
+            // Buscar produção real (Núcleos)
+            // ✅ CORREÇÃO: Usar histórico completo em vez de OPs, pois a produção pode ser registrada sem OP
+            const history = await api.production.getHistory({
+                stationId: 'montagem-nucleo',
+                projectId: `${p.piNumber}-${p.item}`,
+                limit: 1000
+            });
+            
+            const producedNucleos = history
+                .filter((log: any) => log.action === 'FINISH' && log.quantity > 0)
+                .reduce((acc: number, log: any) => acc + (log.quantity || 0), 0);
+            
+            // ✅ CORREÇÃO: Usar contagem real de NÚCLEOS para exibição "X / Y"
+            effectiveProducedCoils = producedNucleos;
+            
+            // Calcular total de núcleos (container)
+            effectiveTotalCoils = Math.ceil((p.totalCoils || 0) / coilsPerCap);
+            
+        } catch (err) {
+            console.error(`Erro ao buscar métricas para ${p.piNumber}`, err);
+        }
+
+        return { 
+            ...p, 
+            queueCount: count,
+            producedCoils: effectiveProducedCoils, // Sobrescrever com contagem de núcleos
+            totalCoils: effectiveTotalCoils // Sobrescrever com total de núcleos
+        } as ProjectWithQueue;
+      }));
+
+      // Filtrar projetos que têm fila OU que já têm produção iniciada
+      const filtered = projectsWithMetrics.filter(p => p.queueCount > 0 || (p.producedCoils && p.producedCoils > 0));
+      
+      setProjects(filtered);
     } catch (error) {
       console.error('Erro ao buscar dados:', error);
     } finally {
@@ -118,6 +154,8 @@ export function MontagemNucleoStationV2() {
       projects={projectsToPass}
       onAssemblyComplete={fetchData}
       logic={logic} // ✅ Injetar lógica externa para manter estado compartilhado
+      skipOPSelection={true} // ✅ Pular seleção de OP e ir direto para operação
+      totalIsContainerUnit={true} // ✅ Avisar que totalCoils já representa núcleos
     />
   );
 }

@@ -36,8 +36,7 @@ export function AutoclaveStationV2() {
       stationId="autoclave"
       machines={machines}
       hideSaasAlert={true}
-      isCountdown={true}
-      countdownSeconds={7200} // 2 horas
+      isCountdown={false}
     />
   );
 }

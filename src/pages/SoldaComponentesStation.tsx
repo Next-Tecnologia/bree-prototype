@@ -9,6 +9,7 @@ export function SoldaComponentesStation() {
       inputLabel="Código do Núcleo Soldado"
       unitLabel="núcleos soldados"
       useScannerForSelection={true}
+      unitType="nucleo" // ✅ Corrigir unidade para núcleos
     />
   );
 }

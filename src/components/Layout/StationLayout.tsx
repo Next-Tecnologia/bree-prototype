@@ -20,6 +20,7 @@ interface StationLayoutProps {
   hideMachineSelection?: boolean;
   hideOperatorSelection?: boolean;
   skipProjectSelection?: boolean;
+  skipOPSelection?: boolean; // ✅ Nova prop para pular seleção de OP
   useScannerForSelection?: boolean;
   alwaysShowBackButton?: boolean;
   hideFooterActions?: boolean;
@@ -35,6 +36,7 @@ export function StationLayout({
   hideMachineSelection, 
   hideOperatorSelection,
   skipProjectSelection,
+  skipOPSelection,
   useScannerForSelection, 
   alwaysShowBackButton,
   hideFooterActions,
@@ -286,7 +288,7 @@ export function StationLayout({
                         <div className="text-xs text-[#a0a0a0] uppercase tracking-wider mb-1">{title} • Operando</div>
                         <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                            <span className="text-3xl font-bold text-[#00ff88] font-mono leading-none shadow-[#00ff88]/20 drop-shadow-sm">
-                              {logic.selectedProject.piNumber}-{logic.selectedProject.item}
+                              {logic.selectedOP ? logic.selectedOP.orderNumber : `${logic.selectedProject.piNumber}-${logic.selectedProject.item}`}
                            </span>
                            <span className="text-xl md:text-2xl text-white font-bold leading-none">
                               {logic.selectedProject.customerName}
@@ -552,7 +554,14 @@ export function StationLayout({
                       projectsToDisplay.map((project: Project) => (
                         <button 
                           key={`${project.piNumber}-${project.item}`} 
-                          onClick={() => logic.handleProjectSelect(project)} 
+                          onClick={() => {
+                            // ✅ Se skipOPSelection estiver ativo, inicia sessão direto. Caso contrário, vai para seleção de OP.
+                            if (skipOPSelection) {
+                                logic.startProjectSession(project, stationId);
+                            } else {
+                                logic.handleProjectSelect(project);
+                            }
+                          }} 
                           className="w-full bg-[#1a1a1a] p-6 rounded-xl text-left hover:bg-[#222] transition-all border-2 border-[#3a3a3a] hover:border-[#00ff88] group relative overflow-hidden"
                         >
                           <div className="absolute top-0 right-0 p-4 opacity-10 group-hover:opacity-20 transition-opacity">
@@ -571,10 +580,11 @@ export function StationLayout({
                               </div>
                             </div>
                             <div className="text-right pl-8 border-l border-[#333]">
-                               {project.producedCoils && project.totalCoils ? (
+                               {project.producedCoils !== undefined && project.totalCoils ? (
                                  <>
                                    <div className="text-4xl font-bold text-white mb-1">{Math.round(project.producedCoils / project.totalCoils * 100)}%</div>
                                    <div className="text-sm text-[#a0a0a0]">Concluído</div>
+                                   <div className="text-xs text-[#666] mt-1 font-mono">{project.producedCoils} / {project.totalCoils}</div>
                                  </>
                                ) : (
                                  <div className="text-xl font-bold text-white">Selecionar</div>

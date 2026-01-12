@@ -15,7 +15,8 @@ import {
   Search,
   Clock,
   CheckCircle2,
-  FileText
+  FileText,
+  AlertTriangle
 } from 'lucide-react';
 import { api } from '../services/api';
 import { WindingSpecs, StationTime, Station, ProductionDocument } from '../types';
@@ -158,6 +159,9 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
 
   const [stationTimeRows, setStationTimeRows] = useState<StationTimeRow[]>([]);
   const [documents, setDocuments] = useState<ProductionDocument[]>([]);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [showWarningModal, setShowWarningModal] = useState(false);
+  const [missingFields, setMissingFields] = useState<string[]>([]);
 
   // Load Data
   useEffect(() => {
@@ -414,25 +418,85 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     }
   };
 
-  const isTechnicalDataComplete = () => {
-    const required = [
-       formData.potencia, formData.tensao, formData.corrente, formData.capacitancia,
-       formData.nbi, formData.comprimentoBobina, formData.bobinasSerie, formData.bobinasParalelo
-    ];
-    return required.every(f => f && f.trim() !== '');
+  const getMissingFields = () => {
+    const missing: string[] = [];
+    
+    // 1. Dados do Projeto
+    if (!formData.piItem) missing.push('PI / Item');
+    if (!formData.cliente) missing.push('Cliente');
+    if (!formData.prazoProgramado) missing.push('Prazo Programado');
+    if (!formData.quantidadeProgramada) missing.push('Quantidade Programada');
+    
+    // 2. Especificações Técnicas
+    if (!formData.potencia) missing.push('Potência');
+    if (!formData.tensao) missing.push('Tensão');
+    if (!formData.corrente) missing.push('Corrente');
+    if (!formData.capacitancia) missing.push('Capacitância');
+    if (!formData.nbi) missing.push('NBI');
+    if (!formData.frequencia) missing.push('Frequência');
+    if (!formData.fases) missing.push('Fases');
+    
+    // 3. Bobinagem
+    if (!formData.comprimentoAluminio) missing.push('Comprimento Alumínio');
+    if (!formData.comprimentoBobina) missing.push('Comprimento Bobina');
+    if (!formData.diametroEixo) missing.push('Diâmetro Eixo');
+    if (!formData.numeroVoltas) missing.push('Nº Voltas');
+    if (!formData.fatorEspaco) missing.push('Fator de Espaço');
+    // Quantidade de bobinas é calculada automaticamente (Série * Paralelo * Qtd. Programada)
+    
+    // Cotas A-I
+    const cotas = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'];
+    if (cotas.some(c => !formData[`cota${c}` as keyof typeof formData])) missing.push('Cotas (Dimensões)');
+
+    // Materiais
+    if (materialRows.length === 0 || materialRows.some(r => !r.material || !r.tipo || !r.qtd)) missing.push('Materiais (Tabela)');
+
+    // 4. Montagem e Componentes
+    if (!formData.bobinasSerie) missing.push('Bobinas Série');
+    if (!formData.bobinasParalelo) missing.push('Bobinas Paralelo');
+    if (!formData.placaLateral) missing.push('Placa Lateral');
+    if (!formData.modeloEloFusivel) missing.push('Elo Fusível');
+    if (!formData.modeloCordoalha) missing.push('Cordoalha');
+    if (!formData.soldaBobinasSerie) missing.push('Série (Solda)');
+    if (!formData.soldaBobinasParalelo) missing.push('Paralelo (Solda)');
+    if (!formData.tipoLigacao) missing.push('Tipo Ligação');
+    if (!formData.caminhosSolda) missing.push('Caminhos Solda');
+    if (!formData.caixaAltura) missing.push('Caixa Altura');
+    if (!formData.caixaLargura) missing.push('Caixa Largura');
+    if (!formData.caixaProfundidade) missing.push('Caixa Profundidade');
+    if (!formData.pesoCapacitor) missing.push('Peso do Capacitor');
+    if (!formData.alturaAlca) missing.push('Altura Alça');
+    if (!formData.bobinasEnvolventes) missing.push('Bobinas Envoltórias');
+    if (!formData.calcoLateral) missing.push('Calço Lateral');
+
+    // Buchas
+    if (buchaRows.some(r => !r.tipo || !r.quantidade)) missing.push('Buchas (Tabela)');
+
+    // 5. Tempos
+    if (stationTimeRows.length === 0 || stationTimeRows.some(r => !r.timePerUnit || !r.setupTime)) missing.push('Tempos de Processo');
+
+    return missing;
+  };
+
+  const handleFinishClick = () => {
+    const missing = getMissingFields();
+    if (missing.length > 0) {
+        setMissingFields(missing);
+        setShowWarningModal(true);
+    } else {
+        setShowConfirmModal(true);
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent | undefined, isFinal: boolean) => {
     if (e) e.preventDefault();
     setLoading(true);
+    setShowConfirmModal(false);
+    setShowWarningModal(false);
 
     try {
-      // Validation Logic
-      if (isFinal) {
-        if (!isTechnicalDataComplete()) {
-           throw new Error('Para finalizar o cadastro técnico, preencha todas as especificações.');
-        }
-      }
+      // Validação removida para permitir cadastro incompleto via modal de aviso
+      // A validação agora serve apenas para alertar o usuário
 
       const coilsPerUnit = (parseInt(formData.bobinasSerie) || 0) * (parseInt(formData.bobinasParalelo) || 0);
 
@@ -1244,20 +1308,86 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                  Salvar Cadastro Inicial
               </button>
 
-              {isTechnicalDataComplete() && (
-                <button
-                  type="button"
-                  onClick={(e) => handleSubmit(e, true)}
-                  disabled={loading}
-                  className="bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] px-8 py-3 rounded-lg font-bold transition-all shadow-[0_0_15px_rgba(0,255,136,0.2)] hover:shadow-[0_0_25px_rgba(0,255,136,0.4)] disabled:opacity-50 flex items-center gap-2 animate-fadeIn"
-                >
-                  {loading ? <Clock className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
-                  {loading ? 'Salvando...' : 'Finalizar Cadastro'}
-                </button>
-              )}
+              <button
+                type="button"
+                onClick={handleFinishClick}
+                disabled={loading}
+                className="px-8 py-3 rounded-lg font-bold transition-all flex items-center gap-2 bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] shadow-[0_0_15px_rgba(0,255,136,0.2)] hover:shadow-[0_0_25px_rgba(0,255,136,0.4)] cursor-pointer"
+              >
+                {loading ? <Clock className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
+                {loading ? 'Salvando...' : 'Finalizar Cadastro'}
+              </button>
             </div>
           </div>
         </form>
+
+        {/* Warning Modal (Campos Incompletos) */}
+        {showWarningModal && (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fadeIn">
+            <div className="bg-[#1e1e1e] border border-[#333] rounded-xl shadow-2xl max-w-md w-full p-6 flex flex-col max-h-[80vh]">
+              <h3 className="text-xl font-bold text-white mb-2 flex items-center gap-2">
+                <AlertTriangle className="w-6 h-6 text-[#ffd700]" />
+                Campos Pendentes ({missingFields.length})
+              </h3>
+              <p className="text-[#a0a0a0] mb-4">
+                Existem campos obrigatórios não preenchidos. Deseja salvar mesmo assim?
+              </p>
+              
+              <div className="flex-1 overflow-y-auto bg-[#121212] p-3 rounded border border-[#333] mb-6">
+                <ul className="list-disc list-inside text-sm text-[#ff4444] space-y-1">
+                    {missingFields.map((field, idx) => (
+                        <li key={idx}>{field}</li>
+                    ))}
+                </ul>
+              </div>
+
+              <div className="flex gap-3 justify-end">
+                <button
+                  onClick={() => setShowWarningModal(false)}
+                  className="px-5 py-2.5 rounded-lg text-[#a0a0a0] hover:text-white hover:bg-[#333] transition-colors font-medium"
+                >
+                  Voltar e Corrigir
+                </button>
+                <button
+                  onClick={(e) => handleSubmit(e, true)}
+                  className="px-5 py-2.5 rounded-lg bg-[#ffd700] text-[#1a1a1a] font-bold hover:bg-[#ffed4a] transition-colors shadow-lg"
+                >
+                  Salvar mesmo assim
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Confirmation Modal */}
+        {showConfirmModal && (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-fadeIn">
+            <div className="bg-[#1e1e1e] border border-[#333] rounded-xl shadow-2xl max-w-md w-full p-6">
+              <h3 className="text-xl font-bold text-white mb-2 flex items-center gap-2">
+                <CheckCircle2 className="w-6 h-6 text-[#00ff88]" />
+                Finalizar Cadastro?
+              </h3>
+              <p className="text-[#a0a0a0] mb-8 leading-relaxed">
+                Confira se todos os dados estão corretos. <br/>
+                Após confirmar, o projeto estará disponível para a produção.
+              </p>
+              <div className="flex gap-3 justify-end">
+                <button
+                  onClick={() => setShowConfirmModal(false)}
+                  className="px-5 py-2.5 rounded-lg text-[#a0a0a0] hover:text-white hover:bg-[#333] transition-colors font-medium"
+                >
+                  Voltar e Revisar
+                </button>
+                <button
+                  onClick={(e) => handleSubmit(e, true)}
+                  className="px-5 py-2.5 rounded-lg bg-[#00ff88] text-[#1a1a1a] font-bold hover:bg-[#00dd77] transition-colors shadow-lg"
+                >
+                  Confirmar e Salvar
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -87,6 +87,53 @@ export function useStationLogic() {
     }
   };
 
+  const startProjectSession = async (project: Project, stationId: string) => {
+    console.log('🎯 [startProjectSession] INÍCIO', {
+        project: `${project.piNumber}-${project.item}`,
+        stationId
+    });
+
+    if (!selectedOperator) {
+        alert("Operador não selecionado!");
+        return;
+    }
+
+    // Iniciar sessão no backend sem OP
+    const sessionData = {
+      stationId,
+      operatorId: selectedOperator.id,
+      machineId: selectedMachine?.id,
+      projectId: `${project.piNumber}-${project.item}`,
+    };
+
+    console.log('🔄 [startProjectSession] Iniciando sessão no backend...', sessionData);
+
+    try {
+      const response = await api.production.startSession(sessionData);
+      
+      if (!response.sessionId && !response.id) {
+        throw new Error('Backend não retornou sessionId');
+      }
+      
+      const sessionId = response.sessionId || response.id;
+      
+      setSessionId(sessionId);
+      setSelectedProject(project);
+      setCurrentStationId(stationId);
+      setStartTime(new Date());
+      setSessionStartTime(new Date());
+      setAccumulatedTime(0);
+      setIsPaused(false);
+      setFlowStep('operation');
+      
+      console.log('✅ [startProjectSession] Sessão iniciada:', sessionId);
+      
+    } catch (error: any) {
+      console.error('❌ [startProjectSession] Erro:', error);
+      alert(`Erro ao iniciar sessão: ${error.message}`);
+    }
+  };
+
   const handleScanItem = async (itemCode: string, project: Project, sequence: number, stationId: string): Promise<boolean> => {
     console.log('🎯 [handleScanItem] INÍCIO', {
       itemCode,
@@ -372,6 +419,7 @@ export function useStationLogic() {
     handleOperatorMachineNext,
     handleProjectSelect,
     handleOPSelect,
+    startProjectSession,
     handleScanItem,
     handlePause,
     handleResume,

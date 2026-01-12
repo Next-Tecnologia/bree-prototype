@@ -5,10 +5,14 @@ import { StationLayout } from '../components/Layout/StationLayout';
 import { TimerDisplay } from '../components/TimerDisplay';
 import { RhythmMonitor } from '../components/RhythmMonitor';
 import { ProjectMonitor } from '../components/ProjectMonitor';
+import { api } from '../services/api';
+import { Project } from '../types';
 
 export function BobinagemStationV2() {
   const logic = useStationLogic();
   const inputRef = useRef<HTMLInputElement>(null);
+  
+  const [projects, setProjects] = useState<Project[]>([]);
   
   const [coilCount, setCoilCount] = useState(0);
   const [coilInput, setCoilInput] = useState('');
@@ -16,7 +20,38 @@ export function BobinagemStationV2() {
   // ✅ Novas features de controle
   const [currentRate, setCurrentRate] = useState(0); // Ritmo congelado no último registro
   const [cooldownSeconds, setCooldownSeconds] = useState(0);
+  const [isRegistering, setIsRegistering] = useState(false);
   const [processedCodes, setProcessedCodes] = useState<Set<string>>(new Set());
+
+  // ✅ Buscar projetos e métricas de produção (Bobinas Totais)
+  useEffect(() => {
+    const fetchData = async () => {
+      try {
+        const activeProjects = await api.projects.getActive();
+        
+        const projectsWithMetrics = await Promise.all(activeProjects.map(async (p: Project) => {
+          let produced = 0;
+          try {
+            // Buscar OPs da Bobinagem e somar produção
+            const ops = await api.productionOrders.getByProject(p.id!, 'bobinagem');
+            produced = ops.reduce((acc: number, op: any) => acc + (op.producedQuantity || 0), 0);
+          } catch (e) {
+            console.error(`Erro métricas bobinagem ${p.piNumber}`, e);
+          }
+          
+          return { ...p, producedCoils: produced };
+        }));
+        
+        setProjects(projectsWithMetrics);
+      } catch (e) {
+        console.error('Erro ao buscar projetos:', e);
+      }
+    };
+    
+    fetchData();
+    const interval = setInterval(fetchData, 10000);
+    return () => clearInterval(interval);
+  }, []);
 
   // Reset count when project changes
   useEffect(() => {
@@ -82,28 +117,28 @@ export function BobinagemStationV2() {
     e?.preventDefault();
     if (logic.isPaused) return;
     
-    // ✅ Bloqueio de 10s entre apontamentos
-    if (cooldownSeconds > 0) {
+    // ✅ Bloqueio de 10s entre apontamentos ou registro em andamento
+    if (cooldownSeconds > 0 || isRegistering) {
         return;
     }
 
-    let itemCode: string | undefined = undefined;
-    if (coilInput.trim()) {
-      itemCode = coilInput.trim();
-      
-      // 🚫 BLOQUEIO IMEDIATO DE DUPLICIDADE (CACHE LOCAL)
-      if (processedCodes.has(itemCode)) {
-          const audio = new Audio('/error-beep.mp3'); 
-          audio.play().catch(() => {});
-          alert(`❌ BLOQUEIO: O item ${itemCode} já foi registrado nesta sessão!`);
-          setCoilInput('');
-          inputRef.current?.focus();
-          return;
-      }
-    }
-    
-    // ✅ Registrar produção no backend com tratamento de erro
+    setIsRegistering(true);
+
     try {
+      let itemCode: string | undefined = undefined;
+      if (coilInput.trim()) {
+        itemCode = coilInput.trim();
+        
+        // 🚫 BLOQUEIO IMEDIATO DE DUPLICIDADE (CACHE LOCAL)
+        if (processedCodes.has(itemCode)) {
+            const audio = new Audio('/error-beep.mp3'); 
+            audio.play().catch(() => {});
+            alert(`❌ BLOQUEIO: O item ${itemCode} já foi registrado nesta sessão!`);
+            return;
+        }
+      }
+      
+      // ✅ Registrar produção no backend com tratamento de erro
       const result = await logic.logProduction(itemCode, 1, 'OK');
       
       // Se o backend gerou um novo código, vamos usá-lo
@@ -118,9 +153,6 @@ export function BobinagemStationV2() {
       
       // Ativar cooldown
       setCooldownSeconds(10);
-      
-      setCoilInput('');
-      inputRef.current?.focus();
       logic.resetTimer();
     } catch (error: any) {
       const errorMessage = error?.message || 'Erro desconhecido ao registrar produção';
@@ -128,7 +160,8 @@ export function BobinagemStationV2() {
       audio.play().catch(() => {});
       
       alert(`❌ ERRO: ${errorMessage}`);
-      
+    } finally {
+      setIsRegistering(false);
       setCoilInput('');
       inputRef.current?.focus();
     }
@@ -191,6 +224,7 @@ export function BobinagemStationV2() {
       stationId="bobinagem" 
       logic={logic}
       metrics={Metrics}
+      projects={projects}
     >
         {/* Card Principal de Apontamento */}
         <div className={`flex-1 bg-[#2a2a2a] rounded-2xl border ${logic.isPaused ? 'border-[#ffd700] shadow-[0_0_30px_rgba(255,215,0,0.15)]' : 'border-[#3a3a3a] shadow-2xl'} p-4 md:p-6 flex flex-col overflow-hidden relative transition-all h-full`}>
@@ -244,18 +278,18 @@ export function BobinagemStationV2() {
                     onClick={(e) => {
                     handleIncrementCoil(e);
                     }} 
-                    disabled={logic.isPaused || cooldownSeconds > 0}
+                    disabled={logic.isPaused || cooldownSeconds > 0 || isRegistering}
                     className={`flex-1 max-w-md h-24 md:h-32 rounded-3xl font-bold text-2xl md:text-4xl flex items-center justify-center gap-4 transition-all active:scale-98 group border-4 ${
-                    logic.isPaused || cooldownSeconds > 0
+                    logic.isPaused || cooldownSeconds > 0 || isRegistering
                         ? 'bg-[#222] text-[#444] border-[#333] cursor-not-allowed' 
                         : 'bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] shadow-[0_0_30px_rgba(0,255,136,0.3)] hover:shadow-[0_0_40px_rgba(0,255,136,0.5)] border-[#00ff88] hover:border-[#ccffdd]'
                     }`}
                 >
                     <Barcode className="w-10 h-10 md:w-12 md:h-12 opacity-80 group-hover:scale-110 transition-transform" />
                     <div className="flex flex-col items-start leading-none">
-                        <span>{cooldownSeconds > 0 ? `AGUARDE ${cooldownSeconds}s` : 'REGISTRAR'}</span>
+                        <span>{isRegistering ? 'REGISTRANDO...' : cooldownSeconds > 0 ? `AGUARDE ${cooldownSeconds}s` : 'REGISTRAR'}</span>
                         <span className="text-sm font-normal opacity-70 mt-1">
-                            {cooldownSeconds > 0 ? 'Bloqueio de segurança' : 'Escanear NS'}
+                            {isRegistering ? 'Aguarde...' : cooldownSeconds > 0 ? 'Bloqueio de segurança' : 'Escanear NS'}
                         </span>
                     </div>
                 </button>
