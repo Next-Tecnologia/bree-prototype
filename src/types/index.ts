@@ -1,4 +1,19 @@
-export type StationStatus = 'active' | 'idle' | 'waiting';
+export type StationStatus = 'active' | 'idle' | 'waiting' | 'maintenance';
+export type ProjectStatus = 'planned' | 'in-progress' | 'completed' | 'paused' | 'draft';
+export type WorkItemStatus = 'in-progress' | 'completed' | 'failed' | 'burned';
+export type MachineStatus = 'available' | 'in-use' | 'maintenance';
+export type ProductionAction = 'START' | 'FINISH' | 'PAUSE' | 'RESUME';
+export type ProductionStatus = 'OK' | 'NOK' | 'REWORK';
+export type QualityResult = 'approved' | 'rejected';
+export type Severity = 'low' | 'medium' | 'high' | 'critical';
+export type ActionTaken = 'scrap' | 'rework' | 'concession';
+export type DowntimeCategory = 'Setup' | 'Maintenance' | 'Material' | 'Quality' | 'Other';
+export type AlertType = 'bottleneck' | 'delay' | 'quality' | 'maintenance' | 'estufa-complete';
+export type BatchStatus = 'in-progress' | 'completed';
+
+// ============================================
+// INTERFACES DE BANCO DE DADOS
+// ============================================
 
 export interface ProductionDocument {
   id: string;
@@ -18,6 +33,10 @@ export interface MaterialLayer {
 
 export interface WindingSpecs {
   // General
+  sectionCode?: string; // ✅ NOVO
+  revision?: string; // ✅ NOVO
+  productionTarget?: string; // ✅ NOVO
+  stockQuantity?: string; // ✅ NOVO
   aluminumLength: string;
   coilLength: string;
   axisDiameter: string;
@@ -53,6 +72,12 @@ export interface WindingSpecs {
     dryCapacitanceRangeMax: string;
     impregnatedCapacitanceRangeMin: string;
     impregnatedCapacitanceRangeMax: string;
+    
+    // Percentages (Saved as typed)
+    dryCapacitanceRangeMinPercent?: string; // ✅ NOVO
+    dryCapacitanceRangeMaxPercent?: string; // ✅ NOVO
+    impregnatedCapacitanceRangeMinPercent?: string; // ✅ NOVO
+    impregnatedCapacitanceRangeMaxPercent?: string; // ✅ NOVO
     
     // Phase Info
     phases: string;
@@ -198,7 +223,7 @@ export interface Project {
   };
   startDate: Date;
   targetDate?: Date;
-  status: 'in-progress' | 'completed' | 'paused' | 'planned';
+  status: ProjectStatus;
   deliveryDate?: Date;
   quantity?: number;
   quantityPieces?: number;

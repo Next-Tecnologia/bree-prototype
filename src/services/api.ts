@@ -183,8 +183,10 @@ export const api = {
     /**
      * Busca fila de trabalho da estação
      */
-    getQueue: (id: string) => 
-      fetchAPI(`${API_URL}/api/stations/${id}/queue`),
+    getQueue: (id: string, productionOrderId?: string) => {
+      const params = productionOrderId ? `?productionOrderId=${productionOrderId}` : '';
+      return fetchAPI(`${API_URL}/api/stations/${id}/queue${params}`);
+    },
 
     /**
      * Busca métricas da estação

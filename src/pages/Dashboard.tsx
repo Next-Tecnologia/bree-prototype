@@ -162,8 +162,8 @@ export function Dashboard({
                onClick={onRegisterProjectClick} 
                className="bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] px-5 py-2.5 rounded-lg font-bold transition-all flex items-center gap-2 shadow-[0_0_15px_rgba(0,255,136,0.3)] hover:shadow-[0_0_20px_rgba(0,255,136,0.5)]"
              >
-              <Plus className="w-5 h-5" />
-              Novo Projeto
+              <SlidersHorizontal className="w-5 h-5" />
+              Projetos
             </button>
           </div>
         </header>

@@ -18,9 +18,10 @@ export function MontagemNucleoStationV2() {
   const fetchData = React.useCallback(async () => {
     try {
       // 1. Buscar todos os projetos ativos e a fila da estação em paralelo
+      // ✅ Filtrar fila por OP se houver uma selecionada
       const [activeProjects, queue] = await Promise.all([
         api.projects.getActive(),
-        api.stations.getQueue('montagem-nucleo')
+        api.stations.getQueue('montagem-nucleo', logic.selectedOP?.id)
       ]);
         
       // 2. Agrupar contagem da fila por ID do projeto
@@ -154,7 +155,7 @@ export function MontagemNucleoStationV2() {
       projects={projectsToPass}
       onAssemblyComplete={fetchData}
       logic={logic} // ✅ Injetar lógica externa para manter estado compartilhado
-      skipOPSelection={true} // ✅ Pular seleção de OP e ir direto para operação
+      skipOPSelection={false} // ✅ Exigir seleção de OP na Montagem de Núcleo (Novo Requisito)
       totalIsContainerUnit={true} // ✅ Avisar que totalCoils já representa núcleos
     />
   );

@@ -1,18 +1,5 @@
-/**
- * TIPOS COMPARTILHADOS
- * 
- * Este arquivo contém todos os tipos TypeScript usados no backend.
- * Mantém sincronização com os tipos do frontend.
- * 
- * @module types
- */
-
-// ============================================
-// TIPOS BÁSICOS
-// ============================================
-
 export type StationStatus = 'active' | 'idle' | 'waiting' | 'maintenance';
-export type ProjectStatus = 'planned' | 'in-progress' | 'completed' | 'paused';
+export type ProjectStatus = 'planned' | 'in-progress' | 'completed' | 'paused' | 'draft';
 export type WorkItemStatus = 'in-progress' | 'completed' | 'failed' | 'burned';
 export type MachineStatus = 'available' | 'in-use' | 'maintenance';
 export type ProductionAction = 'START' | 'FINISH' | 'PAUSE' | 'RESUME';
@@ -28,277 +15,6 @@ export type BatchStatus = 'in-progress' | 'completed';
 // INTERFACES DE BANCO DE DADOS
 // ============================================
 
-/**
- * Projeto de Produção (PI)
- */
-export interface Project {
-  id: string;
-  pi_number: string;
-  item: string;
-  customer_name: string;
-  model: string;
-  total_coils: number;
-  produced_coils: number;
-  coils_with_fuse_link: number;
-  voltage?: string;
-  capacitance?: string;
-  coils_per_capacitor?: number;
-  has_fuse_link: boolean;
-  start_date: string;
-  target_date?: string;
-  delivery_date?: string;
-  quantity_pieces?: number;
-  priority?: string;
-  status: ProjectStatus;
-  winding_specs?: WindingSpecs;
-  station_times?: StationTime[];
-  documents?: ProductionDocument[]; // ✅ NOVO
-  created_at: string;
-  updated_at: string;
-}
-
-/**
- * Projeto de Produção (API / Frontend format)
- */
-export interface APIProject {
-  id: string;
-  piNumber: string;
-  item: string;
-  customerName: string;
-  model: string;
-  totalCoils: number;
-  producedCoils: number;
-  coilsWithFuseLink: number;
-  specifications: {
-    voltage?: string;
-    capacitance?: string;
-    coilsPerCapacitor?: number;
-    hasFuseLink: boolean;
-  };
-  startDate: Date;
-  targetDate?: Date;
-  deliveryDate?: Date;
-  quantityPieces?: number;
-  priority?: string;
-  status: ProjectStatus;
-  windingSpecs?: WindingSpecs;
-  stationTimes?: StationTime[];
-  documents?: ProductionDocument[]; // ✅ NOVO
-}
-
-/**
- * Estação de Trabalho
- */
-export interface Station {
-  id: string;
-  name: string;
-  status: StationStatus;
-  current_product?: string;
-  products_processed_today: number;
-  average_time_seconds?: number;
-  efficiency_percentage?: number;
-  is_bottleneck: boolean;
-  queue_count: number;
-  created_at: string;
-  updated_at: string;
-}
-
-/**
- * Operador
- */
-export interface Operator {
-  id: string;
-  name: string;
-  badge: string;
-  active: boolean;
-  created_at: string;
-}
-
-/**
- * Máquina
- */
-export interface Machine {
-  id: string;
-  name: string;
-  type?: string;
-  status: MachineStatus;
-  station_id?: string;
-  created_at: string;
-  updated_at: string;
-}
-
-/**
- * Item de Trabalho (NS escaneado)
- */
-export interface WorkItem {
-  id: string;
-  project_id?: string;
-  production_order_id?: string;
-  item_code: string;
-  sequence?: number;
-  current_station_id?: string;
-  status: WorkItemStatus;
-  created_at: string;
-  updated_at: string;
-}
-
-/**
- * Ordem de Produção (OP)
- */
-export interface ProductionOrder {
-  id: string;
-  project_id: string;
-  order_number: string;
-  quantity_pieces: number;
-  status: 'planned' | 'released' | 'in-progress' | 'completed' | 'cancelled' | 'paused';
-  start_date?: string;
-  due_date?: string;
-  priority?: string;
-  notes?: string;
-  created_at: string;
-  updated_at: string;
-}
-
-/**
- * Ordem de Produção (API Format)
- */
-export interface APIProductionOrder {
-  id: string;
-  projectId: string;
-  orderNumber: string;
-  quantityPieces: number;
-  producedQuantity?: number; // ✅ NOVO
-  status: 'planned' | 'released' | 'in-progress' | 'completed' | 'cancelled' | 'paused';
-  startDate?: string;
-  dueDate?: string;
-  priority?: string;
-  notes?: string;
-  createdAt: string;
-  updatedAt: string;
-  project?: {
-    piNumber: string;
-    item: string;
-    model: string;
-    customerName: string;
-  };
-}
-
-/**
- * Log de Produção
- */
-export interface ProductionLog {
-  id: string;
-  timestamp: string;
-  station_id?: string;
-  operator_id?: string;
-  machine_id?: string;
-  project_id?: string;
-  work_item_id?: string;
-  action: ProductionAction;
-  quantity: number;
-  status?: ProductionStatus;
-  notes?: string;
-  session_id?: string;
-  created_at: string;
-}
-
-/**
- * Evento de Parada (Downtime)
- */
-export interface DowntimeEvent {
-  id: string;
-  station_id?: string;
-  machine_id?: string;
-  operator_id?: string;
-  start_time: string;
-  end_time?: string;
-  duration_seconds?: number;
-  reason_code?: string;
-  category?: DowntimeCategory;
-  comment?: string;
-  created_at: string;
-  updated_at: string;
-}
-
-/**
- * Registro de Qualidade
- */
-export interface QualityRecord {
-  id: string;
-  production_log_id?: string;
-  work_item_id?: string;
-  station_id?: string;
-  operator_id?: string;
-  timestamp: string;
-  result: QualityResult;
-  failure_type?: string;
-  severity?: Severity;
-  action_taken?: ActionTaken;
-  can_recover: boolean;
-  cost_impact?: number;
-  notes?: string;
-  test_data?: Record<string, any>;
-  created_at: string;
-}
-
-/**
- * Operação em Lote
- */
-export interface BatchOperation {
-  id: string;
-  station_id?: string;
-  operator_id?: string;
-  machine_id?: string;
-  start_time: string;
-  end_time?: string;
-  duration_seconds?: number;
-  countdown_duration_seconds?: number;
-  status: BatchStatus;
-  work_item_ids?: string[];
-  created_at: string;
-  updated_at: string;
-}
-
-/**
- * Meta de Processo
- */
-export interface ProcessTarget {
-  id: string;
-  station_id?: string;
-  product_model?: string;
-  cycle_time_target_seconds?: number;
-  setup_time_target_seconds?: number;
-  units_per_hour?: number;
-  created_at: string;
-  updated_at: string;
-}
-
-/**
- * Alerta
- */
-export interface Alert {
-  id: string;
-  type: AlertType;
-  station_id?: string;
-  message: string;
-  severity: Severity;
-  timestamp: string;
-  acknowledged: boolean;
-  acknowledged_by?: string;
-  acknowledged_at?: string;
-}
-
-// ============================================
-// TIPOS AUXILIARES
-// ============================================
-
-export interface StationTime {
-  stationId: string;
-  stationName: string;
-  timePerUnit: number; // minutes per unit
-  setupTime?: number; // minutes
-}
-
 export interface ProductionDocument {
   id: string;
   title: string;
@@ -307,11 +23,20 @@ export interface ProductionDocument {
   category: 'Ordem de Produção' | 'Desenho Técnico' | 'Instrução de Trabalho' | 'Procedimento' | 'Outro';
 }
 
-/**
- * Especificações de Bobinagem
- */
+export interface MaterialLayer {
+  position: number;
+  material: string;
+  type: string;
+  code: string;
+  quantity: string;
+}
+
 export interface WindingSpecs {
   // General
+  sectionCode?: string; // ✅ NOVO
+  revision?: string; // ✅ NOVO
+  productionTarget?: string; // ✅ NOVO
+  stockQuantity?: string; // ✅ NOVO
   aluminumLength: string;
   coilLength: string;
   axisDiameter: string;
@@ -347,6 +72,12 @@ export interface WindingSpecs {
     dryCapacitanceRangeMax: string;
     impregnatedCapacitanceRangeMin: string;
     impregnatedCapacitanceRangeMax: string;
+    
+    // Percentages (Saved as typed)
+    dryCapacitanceRangeMinPercent?: string; // ✅ NOVO
+    dryCapacitanceRangeMaxPercent?: string; // ✅ NOVO
+    impregnatedCapacitanceRangeMinPercent?: string; // ✅ NOVO
+    impregnatedCapacitanceRangeMaxPercent?: string; // ✅ NOVO
     
     // Phase Info
     phases: string;
@@ -435,123 +166,210 @@ export interface WindingSpecs {
   };
 }
 
-export interface MaterialLayer {
-  position: number;
-  material: string;
-  type: string;
+export interface Station {
+  id: string;
+  name: string;
+  status: StationStatus;
+  currentProduct?: string;
+  productsProcessedToday: number;
+  averageTime: string;
+  efficiency?: number;
+  bottleneck?: boolean;
+  queueCount?: number;
+  documents?: ProductionDocument[];
+}
+export interface Product {
   code: string;
-  quantity: string;
+  model: string;
+  coilCount: number;
+  specifications: {
+    voltage: string;
+    capacitance: string;
+    fuseLink: boolean;
+  };
+  currentStation: string;
+  startTime?: Date;
+  history: OperationHistory[];
 }
-
-// ============================================
-// DTOs (Data Transfer Objects)
-// ============================================
-
-/**
- * DTO para iniciar sessão de produção
- */
-export interface StartSessionDTO {
-  stationId: string;
-  operatorId: string;
-  machineId?: string;
-  projectId: string;
-  productionOrderId?: string;
+export interface OperationHistory {
+  station: string;
+  startTime: Date;
+  endTime?: Date;
+  operator: string;
+  status: 'in-progress' | 'completed' | 'failed';
+  notes?: string;
 }
-
-/**
- * DTO para registrar log de produção
- */
-export interface LogProductionDTO {
-  sessionId?: string;
-  stationId: string;
-  operatorId?: string;
-  projectId?: string;
-  productionOrderId?: string;
-  action: ProductionAction;
+export interface TestResult {
+  timestamp: Date;
+  result: 'approved' | 'rejected';
+  voltage: number;
+  leakage: number;
+  notes?: string;
+}
+export interface Project {
+  id?: string;
+  piNumber: string;
+  item: string;
+  customerName: string;
+  model: string;
+  totalCoils: number;
+  producedCoils: number;
+  coilsWithFuseLink: number;
+  specifications: {
+    voltage: string;
+    capacitance: string;
+    coilsPerCapacitor: number;
+    hasFuseLink: boolean;
+  };
+  startDate: Date;
+  targetDate?: Date;
+  status: ProjectStatus;
+  deliveryDate?: Date;
   quantity?: number;
-  status?: ProductionStatus;
-  itemCode?: string;
+  quantityPieces?: number;
+  priority?: string;
+  stationTimes?: StationTime[];
+  documents?: ProductionDocument[];
+  windingSpecs?: WindingSpecs;
+}
+
+export interface ProductionOrder {
+  id: string;
+  projectId: string;
+  orderNumber: string;
+  quantityPieces: number;
+  producedQuantity?: number; // ✅ NOVO
+  status: 'planned' | 'released' | 'in-progress' | 'completed' | 'cancelled' | 'paused';
+  startDate?: string;
+  dueDate?: string;
+  priority?: string;
   notes?: string;
-  skipSideEffects?: boolean; // Se true, não incrementa contador da estação nem move item (apenas loga)
+  createdAt: string;
+  updatedAt: string;
+  project?: {
+    piNumber: string;
+    item: string;
+    model: string;
+    customerName: string;
+  };
 }
-
-/**
- * DTO para registrar montagem
- */
-export interface AssembleDTO {
-  sessionId: string;
+export interface StationTime {
   stationId: string;
-  projectId: string; // ID ou PI-Item
-  childItemCodes?: string[]; // Códigos escaneados (opcional, se vazio = FIFO)
-  quantity?: number; // Quantidade de montagens (padrão 1)
+  stationName: string;
+  timePerUnit: number; // minutes per unit
+  setupTime?: number; // minutes
 }
-
-/**
- * DTO para pausar operação
- */
-export interface PauseOperationDTO {
-  sessionId: string;
+export interface ProductionSchedule {
+  id: string;
+  projectId: string;
+  projectName: string;
+  customerName: string;
+  quantity: number;
+  deliveryDate: Date;
+  suggestedStartDate: Date;
+  estimatedEndDate: Date;
+  stationSchedules: StationScheduleItem[];
+  status: 'planned' | 'in-progress' | 'completed' | 'delayed';
+  conflicts?: ScheduleConflict[];
+}
+export interface StationScheduleItem {
   stationId: string;
-  operatorId?: string;
-  reason?: string;
-  category?: DowntimeCategory;
+  stationName: string;
+  startDate: Date;
+  endDate: Date;
+  shiftsRequired: number;
+  capacityUsed: number; // percentage
 }
-
-/**
- * DTO para retomar operação
- */
-export interface ResumeOperationDTO {
-  sessionId: string;
-  downtimeEventId: string;
-}
-
-/**
- * DTO para finalizar sessão
- */
-export interface FinishSessionDTO {
-  sessionId: string;
+export interface ScheduleConflict {
   stationId: string;
+  date: Date;
+  reason: string;
+  severity: 'low' | 'medium' | 'high';
 }
-
-/**
- * DTO para iniciar operação em lote
- */
-export interface StartBatchDTO {
-  stationId: string;
-  operatorId?: string;
-  machineId?: string;
-  workItemIds: string[];
-  countdownSeconds?: number;
+export interface WorkItem {
+  id: string;
+  piNumber: string;
+  item: string;
+  sequence: number;
+  customerName: string;
+  model: string;
+  coilCodes?: string[];
+  currentStation: string;
+  status: 'in-progress' | 'completed' | 'failed' | 'burned';
+  startTime: Date;
+  completedStations: string[];
+  history: OperationHistory[];
+  testHistory?: TestHistory[];
 }
-
-/**
- * DTO para finalizar operação em lote
- */
-export interface FinishBatchDTO {
-  batchId: string;
-  operationType?: 'Secagem' | 'Impregnação';
-  skipStationUpdate?: boolean; // Se true, não incrementa contador da estação (usado na Pintura)
+export interface TestHistory {
+  timestamp: Date;
+  result: 'approved' | 'rejected';
+  operator: string;
+  notes?: string;
+  canRecover: boolean;
 }
-
-/**
- * DTO para registrar teste de qualidade
- */
-export interface QualityTestDTO {
+export interface BurnRecord {
   workItemId: string;
-  stationId: string;
-  operatorId?: string;
-  result: QualityResult;
+  station: string;
+  timestamp: Date;
+  operator: string;
   failureType?: string;
-  severity?: Severity;
-  actionTaken?: ActionTaken;
-  canRecover?: boolean;
-  testData?: Record<string, any>;
+  recovered: boolean;
   notes?: string;
 }
+export interface BatchOperation {
+  id: string;
+  stationId: string;
+  workItemIds: string[];
+  operatorId: string;
+  startTime: Date;
+  endTime?: Date;
+  duration?: number;
+  countdownDuration?: number;
+  status: 'in-progress' | 'completed';
+}
+export interface StationQueue {
+  stationId: string;
+  waitingItems: WorkItem[];
+  inProgressItems: WorkItem[];
+  completedToday: number;
+}
+export interface Operator {
+  id: string;
+  name: string;
+  badge: string;
+}
+export interface Machine {
+  id: string;
+  name: string;
+  type: string;
+  status: 'available' | 'in-use' | 'maintenance';
+}
+export interface CoilProduction {
+  id: string;
+  projectPiNumber: string;
+  projectItem: string;
+  operatorId: string;
+  machineId: string;
+  timestamp: Date;
+  quantity: number;
+  hasFuseLink?: boolean;
+}
+export interface Alert {
+  id: string;
+  type: 'bottleneck' | 'delay' | 'quality' | 'maintenance' | 'estufa-complete';
+  station: string;
+  message: string;
+  timestamp: Date;
+  severity: 'low' | 'medium' | 'high';
+}
+export const FAILURE_TYPES = ['Curto-circuito', 'Fuga de corrente', 'Capacitância fora da especificação', 'Resistência de isolamento baixa', 'Vazamento de óleo', 'Dano físico', 'Outro'] as const;
+export type FailureType = (typeof FAILURE_TYPES)[number];
 
-/**
- * DTO para criar projeto
- */
+// ============================================
+// DATA TRANSFER OBJECTS (DTOs)
+// ============================================
+
 export interface CreateProjectDTO {
   pi_number: string;
   item: string;
@@ -565,103 +383,192 @@ export interface CreateProjectDTO {
   has_fuse_link?: boolean;
   start_date: string;
   target_date?: string;
+  status?: ProjectStatus;
   winding_specs?: WindingSpecs;
+  documents?: ProductionDocument[];
   station_times?: StationTime[];
-  documents?: ProductionDocument[]; // ✅ NOVO
 }
 
-/**
- * DTO para criar ordem de produção
- */
-export interface CreateProductionOrderDTO {
-  projectId: string;
-  quantity: number;
-  dueDate?: string;
-  priority?: string;
-  notes?: string;
-}
-
-/**
- * DTO para atualizar projeto
- */
 export interface UpdateProjectDTO {
   customer_name?: string;
   model?: string;
   total_coils?: number;
+  quantity_pieces?: number;
+  voltage?: string;
+  capacitance?: string;
+  coils_per_capacitor?: number;
+  has_fuse_link?: boolean;
   target_date?: string;
   status?: ProjectStatus;
   winding_specs?: WindingSpecs;
+  documents?: ProductionDocument[];
   station_times?: StationTime[];
-  documents?: ProductionDocument[]; // ✅ NOVO
 }
 
-// ============================================
-// TIPOS DE RESPOSTA
-// ============================================
-
-/**
- * Resposta padrão de sucesso
- */
-export interface SuccessResponse<T = any> {
-  success: true;
-  data: T;
-  message?: string;
-}
-
-/**
- * Resposta padrão de erro
- */
-export interface ErrorResponse {
-  success: false;
-  error: string;
-  details?: any;
-}
-
-/**
- * Resposta de sessão iniciada
- */
-export interface SessionResponse {
-  sessionId: string;
-  startTime: string;
-  log: ProductionLog;
-}
-
-/**
- * Métricas do Dashboard
- */
-export interface DashboardMetrics {
-  totalProduction: number;
-  activeStations: number;
-  efficiency: number;
-  quality: number;
-  oee: number;
-  bottlenecks: string[];
-  alerts: Alert[];
-}
-
-/**
- * Cálculo de OEE
- */
-export interface OEECalculation {
-  availability: number;
-  performance: number;
-  quality: number;
-  oee: number;
-  period: {
-    start: string;
-    end: string;
-  };
-}
-
-/**
- * Progresso do Projeto
- */
 export interface ProjectProgress {
-  project: APIProject;
+  project: Project;
   completionPercentage: number;
   coilsRemaining: number;
   capacitorsCompleted: number;
   capacitorsTotal: number;
   estimatedCompletionDate?: string;
   isOnSchedule: boolean;
+}
+
+export interface StartSessionDTO {
+  stationId: string;
+  operatorId: string;
+  projectId: string;
+  machineId?: string;
+  productionOrderId?: string;
+}
+
+export interface LogProductionDTO {
+  sessionId: string;
+  stationId: string;
+  projectId: string;
+  operatorId: string;
+  machineId?: string;
+  productionOrderId?: string;
+  itemCode?: string;
+  action: ProductionAction;
+  quantity: number;
+  status?: ProductionStatus;
+  notes?: string;
+  hasFuseLink?: boolean;
+  skipSideEffects?: boolean;
+}
+
+export interface AssembleDTO {
+  sessionId: string;
+  stationId: string;
+  projectId: string;
+  operatorId: string;
+  productionOrderId?: string;
+  childItemCodes?: string[];
+  quantity?: number;
+  notes?: string;
+}
+
+export interface PauseOperationDTO {
+  sessionId: string;
+  stationId: string;
+  operatorId: string;
+  category: DowntimeCategory;
+  reason: string;
+}
+
+export interface ResumeOperationDTO {
+  sessionId: string;
+  stationId: string;
+  operatorId: string;
+  downtimeEventId: string;
+}
+
+export interface FinishSessionDTO {
+  sessionId: string;
+  stationId: string;
+  operatorId: string;
+}
+
+export interface SessionResponse {
+  sessionId: string;
+  stationId: string;
+  operatorId: string;
+  projectId: string;
+  startTime: string;
+}
+
+export interface ProductionLog {
+  id: string;
+  sessionId: string;
+  stationId: string;
+  projectId: string;
+  operatorId: string;
+  machineId?: string;
+  action: ProductionAction;
+  quantity: number;
+  status?: ProductionStatus;
+  timestamp: string;
+  notes?: string;
+}
+
+export interface DowntimeEvent {
+  id: string;
+  sessionId: string;
+  stationId: string;
+  operatorId: string;
+  category: DowntimeCategory;
+  reason: string;
+  startTime: string;
+  endTime?: string;
+  duration?: number;
+}
+
+export interface StartBatchDTO {
+  stationId: string;
+  workItemIds: string[];
+  operatorId: string;
+  countdownDuration?: number;
+}
+
+export interface FinishBatchDTO {
+  batchId: string;
+  status?: BatchStatus;
+}
+
+export interface QualityTestDTO {
+  workItemId?: string;
+  projectId?: string;
+  stationId: string;
+  operatorId: string;
+  testType?: string;
+  result: QualityResult;
+  failureType?: string;
+  severity?: Severity;
+  actionTaken?: ActionTaken;
+  canRecover?: boolean;
+  measurements?: Record<string, any>;
+  notes?: string;
+}
+
+export interface QualityRecord {
+  id: string;
+  projectId: string;
+  stationId: string;
+  operatorId: string;
+  testType: string;
+  result: QualityResult;
+  measurements?: Record<string, any>;
+  notes?: string;
+  timestamp: string;
+}
+
+export interface CreateProductionOrderDTO {
+  projectId: string;
+  quantityPieces: number;
+  dueDate?: string;
+  priority?: string;
+  notes?: string;
+}
+
+export interface APIProductionOrder {
+  id: string;
+  projectId: string;
+  orderNumber: string;
+  quantityPieces: number;
+  producedQuantity: number;
+  status: 'planned' | 'released' | 'in-progress' | 'completed' | 'cancelled' | 'paused';
+  startDate?: string;
+  dueDate?: string;
+  priority?: string;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+  project?: {
+    piNumber: string;
+    item: string;
+    model: string;
+    customerName: string;
+  };
 }

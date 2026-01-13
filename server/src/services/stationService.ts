@@ -113,10 +113,11 @@ export async function updateStationStatus(
  * Busca a fila de trabalho de uma estação
  * 
  * @param id - ID da estação
+ * @param productionOrderId - ID da OP para filtrar (opcional)
  * @returns Itens aguardando processamento
  */
-export async function getStationQueue(id: string): Promise<WorkItem[]> {
-  const { data, error } = await supabase
+export async function getStationQueue(id: string, productionOrderId?: string): Promise<WorkItem[]> {
+  let query = supabase
     .from('work_items')
     .select(`
       *,
@@ -130,8 +131,16 @@ export async function getStationQueue(id: string): Promise<WorkItem[]> {
       )
     `)
     .eq('current_station_id', id)
-    .eq('status', 'in-progress')
-    .order('created_at', { ascending: true });
+    .eq('status', 'in-progress');
+  
+  // ✅ Filtrar por OP se fornecida
+  if (productionOrderId) {
+    query = query.eq('production_order_id', productionOrderId);
+  }
+  
+  query = query.order('created_at', { ascending: true });
+  
+  const { data, error } = await query;
   
   if (error) {
     throw new Error(`Erro ao buscar fila da estação: ${error.message}`);
@@ -276,7 +285,7 @@ export async function getStationMetrics(
     : 100;
   
   // Calcular eficiência (simplificado)
-  const efficiency = station.efficiency_percentage || 0;
+  const efficiency = (station as any).efficiency_percentage || 0;
   
   return {
     station,

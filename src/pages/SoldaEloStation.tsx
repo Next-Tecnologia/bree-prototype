@@ -14,6 +14,9 @@ export function SoldaEloStationV2() {
         
         // Filtrar apenas projetos que requerem solda de elo
         const filteredProjects = activeProjects.filter((p: Project) => p.specifications.hasFuseLink);
+        
+        // ✅ NOTA: O filtro de fila por OP é feito automaticamente no WeldingStation
+        // quando ele consulta api.stations.getQueue com o selectedOP?.id
 
         // Buscar métricas de produção para cada projeto
         const projectsWithMetrics = await Promise.all(filteredProjects.map(async (p: Project) => {

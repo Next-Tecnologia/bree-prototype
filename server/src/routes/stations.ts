@@ -86,6 +86,9 @@ router.get('/:id', async (req: Request, res: Response) => {
 /**
  * GET /api/stations/:id/queue
  * Busca a fila de trabalho de uma estação
+ * 
+ * Query params:
+ * - productionOrderId: string (UUID) - Filtra fila por OP
  */
 router.get('/:id/queue', async (req: Request, res: Response) => {
   try {
@@ -94,7 +97,9 @@ router.get('/:id/queue', async (req: Request, res: Response) => {
       res.status(400).json({ success: false, error: 'ID é obrigatório' });
       return;
     }
-    const queue = await stationService.getStationQueue(id);
+    const productionOrderId = req.query.productionOrderId as string | undefined;
+    
+    const queue = await stationService.getStationQueue(id, productionOrderId);
     
     res.json({
       success: true,

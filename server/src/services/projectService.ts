@@ -9,8 +9,7 @@
 
 import { supabase } from '../config/supabase.js';
 import {
-  Project,
-  APIProject,
+  Project as APIProject, // Alias para manter compatibilidade com o nome usado no arquivo
   CreateProjectDTO,
   UpdateProjectDTO,
   ProjectProgress
@@ -42,7 +41,7 @@ function transformProjectToCamelCase(project: any): APIProject {
     priority: project.priority,
     status: project.status,
     windingSpecs: project.winding_specs,
-    documents: project.documents, // ✅ Mapear documentos
+    documents: project.documents,
     stationTimes: project.station_times
   };
 }
@@ -60,6 +59,7 @@ export async function getAllProjects(filters?: {
   let query = supabase
     .from('projects')
     .select('*')
+    .is('deleted_at', null) // Filtrar excluídos
     .order('created_at', { ascending: false});
   
   if (filters?.status) {
@@ -90,6 +90,7 @@ export async function getProjectById(id: string): Promise<APIProject> {
     .from('projects')
     .select('*')
     .eq('id', id)
+    .is('deleted_at', null) // Filtrar excluídos
     .single();
   
   if (error) {
@@ -119,16 +120,20 @@ export async function createProject(data: CreateProjectDTO): Promise<APIProject>
     throw new Error('Cliente e Modelo são obrigatórios');
   }
   
-  if (!data.total_coils || data.total_coils <= 0) {
-    throw new Error('Total de bobinas deve ser maior que zero');
+  // Validação relaxada para rascunhos
+  if (data.status !== 'draft') {
+    if (!data.total_coils || data.total_coils <= 0) {
+      throw new Error('Total de bobinas deve ser maior que zero');
+    }
   }
   
-  // Verificar se já existe projeto com mesmo PI-Item
+  // Verificar se já existe projeto com mesmo PI-Item (e não excluído)
   const { data: existing } = await supabase
     .from('projects')
     .select('id')
     .eq('pi_number', data.pi_number)
     .eq('item', data.item)
+    .is('deleted_at', null)
     .single();
   
   if (existing) {
@@ -143,7 +148,7 @@ export async function createProject(data: CreateProjectDTO): Promise<APIProject>
       item: data.item,
       customer_name: data.customer_name,
       model: data.model,
-      total_coils: data.total_coils,
+      total_coils: data.total_coils || 0,
       quantity_pieces: data.quantity_pieces,
       produced_coils: 0,
       coils_with_fuse_link: 0,
@@ -153,9 +158,9 @@ export async function createProject(data: CreateProjectDTO): Promise<APIProject>
       has_fuse_link: data.has_fuse_link || false,
       start_date: data.start_date,
       target_date: data.target_date,
-      status: 'planned',
+      status: data.status || 'planned',
       winding_specs: data.winding_specs,
-      documents: data.documents, // ✅ Salvar documentos
+      documents: data.documents,
       station_times: data.station_times
     })
     .select()
@@ -178,6 +183,13 @@ export async function createProject(data: CreateProjectDTO): Promise<APIProject>
 export async function updateProject(id: string, data: UpdateProjectDTO): Promise<APIProject> {
   // Verificar se projeto existe
   await getProjectById(id);
+
+  // Validação relaxada para rascunhos
+  if (data.status !== 'draft' && data.total_coils !== undefined) {
+    if (data.total_coils <= 0) {
+      throw new Error('Total de bobinas deve ser maior que zero');
+    }
+  }
   
   // Atualizar projeto
   const { data: project, error } = await supabase
@@ -186,10 +198,15 @@ export async function updateProject(id: string, data: UpdateProjectDTO): Promise
       customer_name: data.customer_name,
       model: data.model,
       total_coils: data.total_coils,
+      quantity_pieces: data.quantity_pieces,
+      voltage: data.voltage,
+      capacitance: data.capacitance,
+      coils_per_capacitor: data.coils_per_capacitor,
+      has_fuse_link: data.has_fuse_link,
       target_date: data.target_date,
       status: data.status,
       winding_specs: data.winding_specs,
-      documents: data.documents, // ✅ Atualizar documentos
+      documents: data.documents,
       station_times: data.station_times,
       updated_at: new Date().toISOString()
     })
@@ -205,7 +222,7 @@ export async function updateProject(id: string, data: UpdateProjectDTO): Promise
 }
 
 /**
- * Remove um projeto
+ * Remove um projeto (Soft Delete)
  * 
  * @param id - ID do projeto
  */
@@ -221,13 +238,19 @@ export async function deleteProject(id: string): Promise<void> {
     .limit(1);
   
   if (logs && logs.length > 0) {
-    throw new Error('Não é possível excluir projeto com produção registrada');
+    // Se tiver produção, apenas arquiva (se desejado) ou impede.
+    // Aqui vamos permitir o soft delete, mas com aviso se fosse UI interativa
+    // throw new Error('Não é possível excluir projeto com produção registrada');
+    // Para soft delete, geralmente é OK "excluir" da visão principal.
   }
   
-  // Remover projeto
+  // Soft delete
   const { error } = await supabase
     .from('projects')
-    .delete()
+    .update({ 
+      deleted_at: new Date().toISOString(),
+      status: 'paused' // Opcional: mudar status para evitar que apareça em filtros antigos
+    })
     .eq('id', id);
   
   if (error) {
@@ -318,6 +341,7 @@ export async function getActiveProjects(): Promise<APIProject[]> {
     .from('projects')
     .select('*')
     .eq('status', 'in-progress')
+    .is('deleted_at', null)
     .order('start_date', { ascending: false });
   
   if (error) {

@@ -117,6 +117,12 @@ export function BobinagemStationV2() {
     e?.preventDefault();
     if (logic.isPaused) return;
     
+    // ✅ VALIDAÇÃO: OP é obrigatória na Bobinagem
+    if (!logic.selectedOP) {
+      alert('❌ Selecione uma Ordem de Produção antes de iniciar a produção.');
+      return;
+    }
+    
     // ✅ Bloqueio de 10s entre apontamentos ou registro em andamento
     if (cooldownSeconds > 0 || isRegistering) {
         return;

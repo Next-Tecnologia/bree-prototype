@@ -298,8 +298,18 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
                         
                         <div className="flex justify-between items-center text-xs pt-2 border-t border-[#333]">
                           <span className="text-[#aaa]">Qtd Total: {project.quantityPieces || '-'}</span>
-                          <span className={`${remaining > 0 ? 'text-[#ff9900]' : 'text-[#00ff88]'}`}>
-                            Restante: {remaining > 0 ? remaining : 0}
+                          <span className={`${
+                            remaining > 0 
+                              ? 'text-[#ff9900]' 
+                              : remaining === 0 
+                              ? 'text-[#00ff88]' 
+                              : 'text-[#33ccff]'
+                          }`}>
+                            {remaining > 0 
+                              ? `Restante: ${remaining}` 
+                              : remaining === 0 
+                              ? 'Restante: 0' 
+                              : `Sobressalente: ${Math.abs(remaining)}`}
                           </span>
                         </div>
 

@@ -117,7 +117,7 @@ export async function startSession(data: StartSessionDTO): Promise<SessionRespon
   }
   
   // Criar log de START
-  const { data: log, error: logError } = await supabase
+  const { error: logError } = await supabase
     .from('production_logs')
     .insert({
       session_id: sessionId,
@@ -128,9 +128,7 @@ export async function startSession(data: StartSessionDTO): Promise<SessionRespon
       production_order_id: data.productionOrderId,
       action: 'START',
       timestamp: startTime
-    })
-    .select()
-    .single();
+    });
   
   if (logError) {
     throw new Error(`Erro ao criar log de início: ${logError.message}`);
@@ -167,8 +165,10 @@ export async function startSession(data: StartSessionDTO): Promise<SessionRespon
   
   return {
     sessionId,
-    startTime,
-    log: log as ProductionLog
+    stationId: data.stationId,
+    operatorId: data.operatorId,
+    projectId: data.projectId,
+    startTime
   };
 }
 
@@ -277,6 +277,7 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
         .insert({
           item_code: data.itemCode,
           project_id: projectUuid,
+          production_order_id: data.productionOrderId,  // ✅ VINCULAR À OP
           current_station_id: data.stationId,
           status: 'in-progress'
         })
@@ -490,7 +491,29 @@ export async function registerAssembly(data: AssembleDTO): Promise<ProductionLog
              throw new Error(`Quantidade insuficiente de bobinas. Necessário: ${totalItemsNeeded}, Disponível: ${childItemsToConsume.length}`);
         }
 
-        // 3. Consumir Filhos
+        // 3. Validar OP única nas bobinas
+        const { data: childItems } = await supabase
+          .from('work_items')
+          .select('id, item_code, production_order_id')
+          .in('id', childItemsToConsume.map(i => i.id));
+
+        if (childItems && childItems.length > 0) {
+          const uniqueOPs = new Set(childItems.map(i => i.production_order_id).filter(Boolean));
+
+          if (uniqueOPs.size > 1) {
+            throw new Error('❌ ERRO: As bobinas selecionadas pertencem a OPs diferentes. Todas devem ser da mesma OP.');
+          }
+
+          if (uniqueOPs.size === 0) {
+            throw new Error('❌ ERRO: As bobinas não estão vinculadas a nenhuma OP.');
+          }
+
+          // ✅ OP validada - todas as bobinas são da mesma OP
+          // const sharedOP = Array.from(uniqueOPs)[0] as string;
+          // Nota: sharedOP pode ser usado futuramente para vincular o núcleo à mesma OP
+        }
+        
+        // 4. Consumir Filhos
         const childIds = childItemsToConsume.map(i => i.id);
         
         // Marcar filhos como completed (consumidos)
@@ -501,8 +524,8 @@ export async function registerAssembly(data: AssembleDTO): Promise<ProductionLog
                 updated_at: new Date().toISOString()
             })
             .in('id', childIds);
-            
-        // 4. Criar Núcleo(s)
+        
+        // 5. Criar Núcleo(s)
         const prefix = `${data.projectId}`;
         const lastSeq = await getLastSequence(data.projectId, prefix, '/');
         let nextSeq = lastSeq + 1;

@@ -19,8 +19,8 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { api } from '../services/api';
-import { WindingSpecs, StationTime, Station, ProductionDocument } from '../types';
-import { useNavigate } from 'react-router-dom';
+import { WindingSpecs, StationTime, Station, ProductionDocument, Project } from '../types';
+import { useNavigate, useParams } from 'react-router-dom';
 
 // --- Constants ---
 const TABS = [
@@ -69,6 +69,10 @@ const NBI_OPTIONS = [
   '95 kV', '110 kV', '125 kV', '150 kV', '170 kV', '200 kV', '250 kV', '350 kV', 'Outro'
 ];
 
+const CAPACITOR_TYPES = [
+  'MH', 'ME', 'MG', 'MI', 'MH FI', 'MI FI', 'MPM_MPT', 'ST mono', 'ST trif'
+];
+
 // --- Types ---
 interface ProjectRegistrationProps {
   onBack?: () => void;
@@ -107,10 +111,13 @@ interface DBMaterial {
 
 export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
   const navigate = useNavigate();
+  const { id } = useParams();
+  const [projectStatus, setProjectStatus] = useState<string>('');
   const [activeTab, setActiveTab] = useState('project');
   const [loading, setLoading] = useState(false);
   const [productLoading, setProductLoading] = useState(false);
   const [stations, setStations] = useState<Station[]>([]);
+  const [isEditing, setIsEditing] = useState(false);
   
   // Lists from DB
   const [dbMaterials, setDbMaterials] = useState<DBMaterial[]>([]);
@@ -141,7 +148,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     caixaAltura: '', caixaLargura: '', caixaProfundidade: '',
     
     // Components
-    modeloEloFusivel: '', resistorLateral: 'S', tipoResistor: '', serie: '', paralelo: '', modeloCordoalha: '',
+    modeloEloFusivel: '', tipoResistor: '', serie: '', paralelo: '', modeloCordoalha: '',
     
     // Assembly
     caixa: '', pesoCapacitor: '', alturaAlca: '', bobinasEnvolventes: '', calcoLateral: '',
@@ -168,6 +175,30 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     loadInitialData();
   }, []);
 
+  useEffect(() => {
+    if (id && stations.length > 0) {
+      loadProjectData(id);
+    }
+  }, [id, stations]);
+
+  // Auto-preencher Elo Fusível quando tipo de capacitor NÃO contém "FI"
+  useEffect(() => {
+    if (formData.tipoCapacitor && !formData.tipoCapacitor.includes('FI')) {
+      if (formData.modeloEloFusivel !== 'N/A') {
+        setFormData(prev => ({ ...prev, modeloEloFusivel: 'N/A' }));
+      }
+    }
+  }, [formData.tipoCapacitor]);
+
+  // Auto-preencher Resistor série/paralelo com "0" quando modelo é "N/A"
+  useEffect(() => {
+    if (formData.tipoResistor === 'N/A' || formData.tipoResistor.toUpperCase() === 'N/A') {
+      if (formData.serie !== '0' || formData.paralelo !== '0') {
+        setFormData(prev => ({ ...prev, serie: '0', paralelo: '0' }));
+      }
+    }
+  }, [formData.tipoResistor]);
+
   const loadInitialData = async () => {
     try {
       const [stationsData, materialsData, fuseData, braidsData, bushingsData] = await Promise.all([
@@ -193,6 +224,165 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     } catch (error) {
       console.error('Erro ao carregar dados iniciais:', error);
     }
+  };
+
+  const loadProjectData = async (projectId: string) => {
+    setLoading(true);
+    try {
+      const project = await api.projects.getById(projectId);
+      if (project) {
+        setIsEditing(true);
+        // Populate form using the same logic as product lookup but from Project object
+        populateFormFromProject(project);
+      }
+    } catch (error) {
+      console.error('Erro ao carregar projeto:', error);
+      alert('Erro ao carregar projeto');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const populateFormFromProject = (project: Project) => {
+    setProjectStatus(project.status);
+    // Populate form data
+    setFormData(prev => ({
+        ...prev,
+        piItem: `${project.piNumber}-${project.item}`,
+        cliente: project.customerName,
+        codigoCapacitor: project.model,
+        quantidadeProgramada: project.quantityPieces?.toString() || (project.totalCoils / (project.specifications?.coilsPerCapacitor || 1)).toString(),
+        prazoProgramado: project.targetDate ? project.targetDate.toString().split('T')[0] : '',
+        // Specs
+        ...mapSpecsToFormData(project.windingSpecs)
+    }));
+
+    // Populate Material Rows
+    if (project.windingSpecs?.materialDisposition) {
+        setMaterialRows(project.windingSpecs.materialDisposition.map((m, idx) => ({
+            id: idx.toString(),
+            pos: m.position.toString(),
+            material: m.material,
+            tipo: m.type,
+            qtd: m.quantity,
+            descricao: '',
+            codigo: m.code
+        })));
+    }
+
+    // Populate Documents
+    if (project.documents) {
+        setDocuments(project.documents);
+    }
+
+    // Populate Station Times
+    if (project.stationTimes) {
+        setStationTimeRows(prev => prev.map(row => {
+            const found = project.stationTimes?.find((t: StationTime) => t.stationId === row.stationId);
+            return found ? {
+                ...row,
+                timePerUnit: found.timePerUnit.toString(),
+                setupTime: found.setupTime?.toString() || ''
+            } : row;
+        }));
+    }
+  };
+
+  const mapSpecsToFormData = (specs?: WindingSpecs) => {
+    if (!specs) return {};
+    
+    // Recalculate ranges for display if needed
+    const dryMin = specs.technicalFeatures?.dryCapacitanceRangeMin;
+    const dryMax = specs.technicalFeatures?.dryCapacitanceRangeMax;
+    const nom = specs.technicalFeatures?.capacitance;
+    
+    // Simple reverse calc for display percentages if possible, or leave empty
+    // Not strictly necessary as the calculated values are display-only derived from percentages
+    
+    const newBuchaRows: BuchaRow[] = [];
+    if (specs.components?.bushingType1) {
+      newBuchaRows.push({ id: '1', tipo: specs.components.bushingType1, quantidade: specs.components.bushingQty1?.toString() || '' });
+    }
+    if (specs.components?.bushingType2) {
+      newBuchaRows.push({ id: '2', tipo: specs.components.bushingType2, quantidade: specs.components.bushingQty2?.toString() || '' });
+    }
+    if (newBuchaRows.length > 0) {
+      setBuchaRows(newBuchaRows);
+    }
+
+    return {
+        codigoSecao: specs.sectionCode || '',
+        rev: specs.revision || '',
+        quantidadeProduzida: specs.productionTarget || '',
+        quantidadeEstoque: specs.stockQuantity || '',
+
+        comprimentoAluminio: specs.aluminumLength || '',
+        comprimentoBobina: specs.coilLength || '',
+        diametroEixo: specs.axisDiameter || '',
+        numeroVoltas: specs.turns || '',
+        margemDobrada: specs.doubleMargin || 'S',
+        fatorEspaco: specs.spaceFactor || '',
+        observacoes: specs.materialObservation || '',
+        
+        cotaA: specs.dimensions?.quotas?.['A'] || '',
+        cotaB: specs.dimensions?.quotas?.['B'] || '',
+        cotaC: specs.dimensions?.quotas?.['C'] || '',
+        cotaD: specs.dimensions?.quotas?.['D'] || '',
+        cotaE: specs.dimensions?.quotas?.['E'] || '',
+        cotaF: specs.dimensions?.quotas?.['F'] || '',
+        cotaG: specs.dimensions?.quotas?.['G'] || '',
+        cotaH: specs.dimensions?.quotas?.['H'] || '',
+        cotaI: specs.dimensions?.quotas?.['I'] || '',
+        
+        potencia: specs.technicalFeatures?.power || '',
+        tensao: specs.technicalFeatures?.voltage || '',
+        corrente: specs.technicalFeatures?.current || '',
+        capacitancia: specs.technicalFeatures?.capacitance || '',
+        tipoCapacitor: specs.technicalFeatures?.type || '',
+        frequencia: specs.technicalFeatures?.frequency || '',
+        nbi: specs.technicalFeatures?.nbi || '',
+
+        toleranciaSecoMin: specs.technicalFeatures?.dryCapacitanceRangeMinPercent || (specs.technicalFeatures?.capacitance && specs.technicalFeatures?.dryCapacitanceRangeMin 
+          ? ((1 - parseFloat(specs.technicalFeatures.dryCapacitanceRangeMin)/parseFloat(specs.technicalFeatures.capacitance)) * 100).toFixed(2) 
+          : ''),
+        toleranciaSecoMax: specs.technicalFeatures?.dryCapacitanceRangeMaxPercent || (specs.technicalFeatures?.capacitance && specs.technicalFeatures?.dryCapacitanceRangeMax
+          ? ((parseFloat(specs.technicalFeatures.dryCapacitanceRangeMax)/parseFloat(specs.technicalFeatures.capacitance) - 1) * 100).toFixed(2)
+          : ''),
+        toleranciaImpregnadoMin: specs.technicalFeatures?.impregnatedCapacitanceRangeMinPercent || (specs.technicalFeatures?.capacitance && specs.technicalFeatures?.impregnatedCapacitanceRangeMin
+          ? ((1 - parseFloat(specs.technicalFeatures.impregnatedCapacitanceRangeMin)/parseFloat(specs.technicalFeatures.capacitance)) * 100).toFixed(2)
+          : ''),
+        toleranciaImpregnadoMax: specs.technicalFeatures?.impregnatedCapacitanceRangeMaxPercent || (specs.technicalFeatures?.capacitance && specs.technicalFeatures?.impregnatedCapacitanceRangeMax
+          ? ((parseFloat(specs.technicalFeatures.impregnatedCapacitanceRangeMax)/parseFloat(specs.technicalFeatures.capacitance) - 1) * 100).toFixed(2)
+          : ''),
+        
+        fases: specs.technicalFeatures?.phases || '',
+        capacitorTrifasico: specs.technicalFeatures?.isThreePhase || 'N',
+        tipoLigacaoTecnica: specs.technicalFeatures?.connectionType || 'D',
+        bobinasEnvoltorias: specs.technicalFeatures?.wrappingCoils || '',
+        bobinasSerieTecnica: specs.technicalFeatures?.seriesCoils || '',
+        bobinasParaleloTecnica: specs.technicalFeatures?.parallelCoils || '',
+        caixaAltura: specs.technicalFeatures?.boxHeight || '',
+        caixaLargura: specs.technicalFeatures?.boxWidth || '',
+        caixaProfundidade: specs.technicalFeatures?.boxDepth || '',
+        
+        modeloEloFusivel: specs.components?.fuseLinkModel || '',
+        tipoResistor: specs.components?.resistorType || '',
+        serie: specs.components?.resistorSeries || '',
+        paralelo: specs.components?.resistorParallel || '',
+        modeloCordoalha: specs.components?.braidModel || '',
+        
+        bobinasSerie: specs.assemblyFeatures?.coreSeriesCoils || '',
+        bobinasParalelo: specs.assemblyFeatures?.coreParallelCoils || '',
+        placaLateral: specs.assemblyFeatures?.sidePlate || '',
+        soldaBobinasSerie: specs.assemblyFeatures?.weldingSeriesCoils || '',
+        soldaBobinasParalelo: specs.assemblyFeatures?.weldingParallelCoils || '',
+        tipoLigacao: specs.assemblyFeatures?.weldingConnectionType || 'D',
+        caminhosSolda: specs.assemblyFeatures?.weldingPaths || '',
+        pesoCapacitor: specs.assemblyFeatures?.capacitorWeight || '',
+        alturaAlca: specs.assemblyFeatures?.handleHeight || '',
+        bobinasEnvolventes: specs.assemblyFeatures?.wrappingCoils || '',
+        calcoLateral: specs.assemblyFeatures?.sideWedge || '',
+    };
   };
 
   const handleInputChange = (field: string, value: string) => {
@@ -307,79 +497,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     if (specs) {
       setFormData(prev => ({
         ...prev,
-        comprimentoAluminio: specs.aluminumLength || '',
-        comprimentoBobina: specs.coilLength || '',
-        diametroEixo: specs.axisDiameter || '',
-        numeroVoltas: specs.turns || '',
-        margemDobrada: specs.doubleMargin || 'S',
-        fatorEspaco: specs.spaceFactor || '',
-        quantidadeBobinas: specs.coilCount || '',
-        observacoes: specs.materialObservation || '',
-        
-        cotaA: specs.dimensions?.quotas?.['A'] || '',
-        cotaB: specs.dimensions?.quotas?.['B'] || '',
-        cotaC: specs.dimensions?.quotas?.['C'] || '',
-        cotaD: specs.dimensions?.quotas?.['D'] || '',
-        cotaE: specs.dimensions?.quotas?.['E'] || '',
-        cotaF: specs.dimensions?.quotas?.['F'] || '',
-        cotaG: specs.dimensions?.quotas?.['G'] || '',
-        cotaH: specs.dimensions?.quotas?.['H'] || '',
-        cotaI: specs.dimensions?.quotas?.['I'] || '',
-        
-        potencia: specs.technicalFeatures?.power || '',
-        tensao: specs.technicalFeatures?.voltage || '',
-        corrente: specs.technicalFeatures?.current || '',
-        capacitancia: specs.technicalFeatures?.capacitance || '',
-        tipoCapacitor: specs.technicalFeatures?.type || '',
-        frequencia: specs.technicalFeatures?.frequency || '',
-        nbi: specs.technicalFeatures?.nbi || '',
-        
-        // Ranges (Reverse Calculate Percentages)
-        toleranciaSecoMin: specs.technicalFeatures?.capacitance && specs.technicalFeatures?.dryCapacitanceRangeMin 
-          ? ((1 - parseFloat(specs.technicalFeatures.dryCapacitanceRangeMin)/parseFloat(specs.technicalFeatures.capacitance)) * 100).toFixed(2) 
-          : '',
-        toleranciaSecoMax: specs.technicalFeatures?.capacitance && specs.technicalFeatures?.dryCapacitanceRangeMax
-          ? ((parseFloat(specs.technicalFeatures.dryCapacitanceRangeMax)/parseFloat(specs.technicalFeatures.capacitance) - 1) * 100).toFixed(2)
-          : '',
-        toleranciaImpregnadoMin: specs.technicalFeatures?.capacitance && specs.technicalFeatures?.impregnatedCapacitanceRangeMin
-          ? ((1 - parseFloat(specs.technicalFeatures.impregnatedCapacitanceRangeMin)/parseFloat(specs.technicalFeatures.capacitance)) * 100).toFixed(2)
-          : '',
-        toleranciaImpregnadoMax: specs.technicalFeatures?.capacitance && specs.technicalFeatures?.impregnatedCapacitanceRangeMax
-          ? ((parseFloat(specs.technicalFeatures.impregnatedCapacitanceRangeMax)/parseFloat(specs.technicalFeatures.capacitance) - 1) * 100).toFixed(2)
-          : '',
-        
-        fases: specs.technicalFeatures?.phases || '',
-        capacitorTrifasico: specs.technicalFeatures?.isThreePhase || 'N',
-        tipoLigacaoTecnica: specs.technicalFeatures?.connectionType || 'D',
-        bobinasEnvoltorias: specs.technicalFeatures?.wrappingCoils || '',
-        bobinasSerieTecnica: specs.technicalFeatures?.seriesCoils || '',
-        bobinasParaleloTecnica: specs.technicalFeatures?.parallelCoils || '',
-        
-        caixaAltura: specs.technicalFeatures?.boxHeight || '',
-        caixaLargura: specs.technicalFeatures?.boxWidth || '',
-        caixaProfundidade: specs.technicalFeatures?.boxDepth || '',
-        
-        modeloEloFusivel: specs.components?.fuseLinkModel || '',
-        resistorLateral: specs.components?.hasLateralResistor || 'S',
-        tipoResistor: specs.components?.resistorType || '',
-        serie: specs.components?.resistorSeries || '',
-        paralelo: specs.components?.resistorParallel || '',
-        modeloCordoalha: specs.components?.braidModel || '',
-        
-        bobinasSerie: specs.assemblyFeatures?.coreSeriesCoils || '',
-        bobinasParalelo: specs.assemblyFeatures?.coreParallelCoils || '',
-        placaLateral: specs.assemblyFeatures?.sidePlate || '',
-        
-        soldaBobinasSerie: specs.assemblyFeatures?.weldingSeriesCoils || '',
-        soldaBobinasParalelo: specs.assemblyFeatures?.weldingParallelCoils || '',
-        tipoLigacao: specs.assemblyFeatures?.weldingConnectionType || 'D',
-        caminhosSolda: specs.assemblyFeatures?.weldingPaths || '',
-        
-        caixa: specs.assemblyFeatures?.boxDimensions || '',
-        pesoCapacitor: specs.assemblyFeatures?.capacitorWeight || '',
-        alturaAlca: specs.assemblyFeatures?.handleHeight || '',
-        bobinasEnvolventes: specs.assemblyFeatures?.wrappingCoils || '',
-        calcoLateral: specs.assemblyFeatures?.sideWedge || '',
+        ...mapSpecsToFormData(specs)
       }));
 
       if (specs.materialDisposition && specs.materialDisposition.length > 0) {
@@ -392,17 +510,6 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
           descricao: '', 
           codigo: m.code
         })));
-      }
-
-      const newBuchaRows: BuchaRow[] = [];
-      if (specs.components?.bushingType1) {
-        newBuchaRows.push({ id: '1', tipo: specs.components.bushingType1, quantidade: specs.components.bushingQty1?.toString() || '' });
-      }
-      if (specs.components?.bushingType2) {
-        newBuchaRows.push({ id: '2', tipo: specs.components.bushingType2, quantidade: specs.components.bushingQty2?.toString() || '' });
-      }
-      if (newBuchaRows.length > 0) {
-        setBuchaRows(newBuchaRows);
       }
     }
 
@@ -418,15 +525,23 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     }
   };
 
-  const getMissingFields = () => {
+  const getMissingFields = (isFinal: boolean) => {
     const missing: string[] = [];
     
-    // 1. Dados do Projeto
+    // 1. Dados do Projeto (Obrigatórios sempre)
     if (!formData.piItem) missing.push('PI / Item');
     if (!formData.cliente) missing.push('Cliente');
     if (!formData.prazoProgramado) missing.push('Prazo Programado');
     if (!formData.quantidadeProgramada) missing.push('Quantidade Programada');
     
+    // Se for rascunho, validar apenas o básico + Tipo Capacitor
+    if (!isFinal) {
+        if (!formData.tipoCapacitor) missing.push('Tipo do Capacitor');
+        return missing;
+    }
+
+    // --- Validações para Finalizar Cadastro (Completo) ---
+
     // 2. Especificações Técnicas
     if (!formData.potencia) missing.push('Potência');
     if (!formData.tensao) missing.push('Tensão');
@@ -479,12 +594,39 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
   };
 
   const handleFinishClick = () => {
-    const missing = getMissingFields();
+    const missing = getMissingFields(true); // Validação completa para finalizar
     if (missing.length > 0) {
         setMissingFields(missing);
         setShowWarningModal(true);
     } else {
         setShowConfirmModal(true);
+    }
+  };
+
+  const handleDraftClick = (e: React.FormEvent) => {
+    e.preventDefault();
+    const missing = getMissingFields(false); // Validação parcial para rascunho
+    if (missing.length > 0) {
+        setMissingFields(missing);
+        setShowWarningModal(true);
+    } else {
+        handleSubmit(undefined, false);
+    }
+  };
+
+  const handleDelete = async () => {
+    if (!id || !window.confirm('Tem certeza que deseja excluir este projeto? Esta ação não pode ser desfeita.')) return;
+    
+    setLoading(true);
+    try {
+      await api.projects.delete(id);
+      alert('Projeto excluído com sucesso');
+      navigate('/projects');
+    } catch (error: any) {
+      console.error('Erro ao excluir:', error);
+      alert('Erro ao excluir projeto: ' + (error.message || 'Erro desconhecido'));
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -495,12 +637,20 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     setShowWarningModal(false);
 
     try {
-      // Validação removida para permitir cadastro incompleto via modal de aviso
-      // A validação agora serve apenas para alertar o usuário
-
-      const coilsPerUnit = (parseInt(formData.bobinasSerie) || 0) * (parseInt(formData.bobinasParalelo) || 0);
+      let coilsPerUnit = (parseInt(formData.bobinasSerie) || 0) * (parseInt(formData.bobinasParalelo) || 0);
+      
+      // Se não tiver bobinas definidas, assume 1 para evitar erro de validação no backend
+      // Isso permite salvar projetos incompletos tanto como Rascunho quanto como Planejado
+      if (coilsPerUnit === 0) {
+        coilsPerUnit = 1;
+      }
 
       const windingSpecs: WindingSpecs = {
+        sectionCode: formData.codigoSecao,
+        revision: formData.rev,
+        productionTarget: formData.quantidadeProduzida,
+        stockQuantity: formData.quantidadeEstoque,
+
         aluminumLength: formData.comprimentoAluminio,
         coilLength: formData.comprimentoBobina,
         axisDiameter: formData.diametroEixo,
@@ -542,6 +692,11 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
           dryCapacitanceRangeMax: rangeSeco.max,
           impregnatedCapacitanceRangeMin: rangeImpregnado.min,
           impregnatedCapacitanceRangeMax: rangeImpregnado.max,
+
+          dryCapacitanceRangeMinPercent: formData.toleranciaSecoMin,
+          dryCapacitanceRangeMaxPercent: formData.toleranciaSecoMax,
+          impregnatedCapacitanceRangeMinPercent: formData.toleranciaImpregnadoMin,
+          impregnatedCapacitanceRangeMaxPercent: formData.toleranciaImpregnadoMax,
           
           phases: formData.fases,
           isThreePhase: formData.capacitorTrifasico,
@@ -557,7 +712,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         
         components: {
           fuseLinkModel: formData.modeloEloFusivel,
-          hasLateralResistor: formData.resistorLateral,
+          hasLateralResistor: 'S',
           resistorType: formData.tipoResistor,
           resistorSeries: formData.serie,
           resistorParallel: formData.paralelo,
@@ -604,18 +759,25 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         voltage: formData.tensao,
         capacitance: formData.capacitancia,
         coils_per_capacitor: coilsPerUnit,
-        has_fuse_link: formData.modeloEloFusivel ? true : false,
+        has_fuse_link: formData.tipoCapacitor.includes('FI') || !!formData.modeloEloFusivel,
         start_date: new Date().toISOString(),
         target_date: formData.prazoProgramado ? new Date(formData.prazoProgramado).toISOString() : undefined,
         winding_specs: windingSpecs,
         station_times: stationTimes,
-        documents: documents
+        documents: documents,
+        status: isFinal ? 'planned' : 'draft'
       };
 
-      await api.projects.create(payload);
-      alert('Projeto cadastrado com sucesso!');
+      if (id) {
+        await api.projects.update(id, payload);
+        alert(`Projeto ${isFinal ? 'finalizado' : 'atualizado'} com sucesso!`);
+      } else {
+        await api.projects.create(payload);
+        alert(`Projeto ${isFinal ? 'cadastrado' : 'salvo como rascunho'} com sucesso!`);
+      }
+
       if (onBack) onBack();
-      else navigate('/');
+      else navigate('/projects');
       
     } catch (error: any) {
       console.error('Erro ao salvar projeto:', error);
@@ -627,7 +789,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
 
   const handleBack = () => {
     if (onBack) onBack();
-    else navigate('/');
+    else navigate('/projects');
   };
 
   return (
@@ -640,7 +802,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
             className="flex items-center gap-2 text-[#a0a0a0] hover:text-white mb-6 transition-colors group"
           >
             <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
-            <span className="font-medium">Voltar ao Dashboard</span>
+            <span className="font-medium">Voltar para Projetos</span>
           </button>
 
           <div className="flex items-center gap-6">
@@ -648,10 +810,17 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                 <Package className="w-8 h-8 text-[#00ff88]" />
             </div>
             <div>
-              <h1 className="text-3xl font-bold mb-1 text-white">Cadastro de Projetos</h1>
+              <div className="flex items-center gap-3">
+                <h1 className="text-3xl font-bold mb-1 text-white">
+                  {isEditing ? `Editando Projeto ${formData.piItem}` : 'Cadastro de Projetos'}
+                </h1>
+                {isEditing && projectStatus === 'draft' && (
+                  <span className="bg-purple-500 text-white text-xs font-bold px-2 py-1 rounded">ENGENHARIA</span>
+                )}
+              </div>
               <div className="text-[#a0a0a0] text-sm flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-[#00ff88]"></span>
-                Novo PI
+                <span className={`w-2 h-2 rounded-full ${isEditing ? 'bg-blue-500' : 'bg-[#00ff88]'}`}></span>
+                {isEditing ? 'Modo Edição' : 'Novo PI'}
               </div>
             </div>
           </div>
@@ -707,11 +876,15 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                   </InputGroup>
 
                   <InputGroup label="Tipo do Capacitor">
-                    <Input 
-                      placeholder="Ex: MH" 
+                    <Select 
                       value={formData.tipoCapacitor} 
-                      onChange={e => handleInputChange('tipoCapacitor', e.target.value)} 
-                    />
+                      onChange={e => handleInputChange('tipoCapacitor', e.target.value)}
+                    >
+                      <option value="">Selecione...</option>
+                      {CAPACITOR_TYPES.map(type => (
+                        <option key={type} value={type}>{type}</option>
+                      ))}
+                    </Select>
                   </InputGroup>
                 </div>
 
@@ -1070,8 +1243,12 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                   
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <InputGroup label="Elo Fusível">
-                      <Select value={formData.modeloEloFusivel} onChange={e => handleInputChange('modeloEloFusivel', e.target.value)}>
+                      <Select 
+                        value={formData.modeloEloFusivel} 
+                        onChange={e => handleInputChange('modeloEloFusivel', e.target.value)}
+                      >
                         <option value="">Selecione...</option>
+                        <option value="N/A">N/A (Sem Elo)</option>
                         {dbFuseLinks.map(f => <option key={f.id} value={f.code}>{f.code} - {f.description}</option>)}
                       </Select>
                     </InputGroup>
@@ -1083,21 +1260,34 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                     </InputGroup>
                   </div>
 
-                  <div className="grid grid-cols-1 md:grid-cols-4 gap-6 pt-4 border-t border-[#333]">
-                    <InputGroup label="Resistor Lateral?">
-                      <Select value={formData.resistorLateral} onChange={e => handleInputChange('resistorLateral', e.target.value)}>
-                        <option value="S">Sim</option>
-                        <option value="N">Não</option>
+                  <div className="grid grid-cols-1 md:grid-cols-3 gap-6 pt-4 border-t border-[#333]">
+                    <InputGroup label="Modelo Resistor">
+                      <Select 
+                        value={formData.tipoResistor} 
+                        onChange={e => handleInputChange('tipoResistor', e.target.value)} 
+                      >
+                        <option value="">Selecione...</option>
+                        <option value="N/A">N/A (Sem Resistor)</option>
+                        <option value="RES-10K">RES-10K (10kΩ)</option>
+                        <option value="RES-20K">RES-20K (20kΩ)</option>
+                        <option value="RES-50K">RES-50K (50kΩ)</option>
                       </Select>
                     </InputGroup>
-                    <InputGroup label="Tipo Resistor">
-                      <Input value={formData.tipoResistor} onChange={e => handleInputChange('tipoResistor', e.target.value)} />
-                    </InputGroup>
                     <InputGroup label="Série (Resistor)">
-                      <Input value={formData.serie} onChange={e => handleInputChange('serie', e.target.value)} />
+                      <Input 
+                        type="number"
+                        placeholder="0"
+                        value={formData.serie} 
+                        onChange={e => handleInputChange('serie', e.target.value)} 
+                      />
                     </InputGroup>
                     <InputGroup label="Paralelo (Resistor)">
-                      <Input value={formData.paralelo} onChange={e => handleInputChange('paralelo', e.target.value)} />
+                      <Input 
+                        type="number"
+                        placeholder="0"
+                        value={formData.paralelo} 
+                        onChange={e => handleInputChange('paralelo', e.target.value)} 
+                      />
                     </InputGroup>
                   </div>
                 </div>
@@ -1289,23 +1479,27 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
             <div className="text-[#666] text-sm">
               * Todos os campos são obrigatórios para liberar a produção
             </div>
-            <div className="flex gap-4">
+            <div className="flex gap-4 w-full justify-end">
+              {isEditing && (
+                <button
+                  type="button"
+                  onClick={handleDelete}
+                  disabled={loading}
+                  className="px-6 py-3 rounded-lg font-medium text-white bg-[#ff4444]/20 hover:bg-[#ff4444]/40 border border-[#ff4444]/50 transition-colors flex items-center gap-2 mr-auto"
+                >
+                   <Trash2 className="w-5 h-5" />
+                   Excluir
+                </button>
+              )}
+
               <button
                 type="button"
-                onClick={handleBack}
-                className="px-6 py-3 rounded-lg font-medium text-[#a0a0a0] hover:text-white hover:bg-[#333] transition-colors"
-              >
-                Cancelar
-              </button>
-              
-              <button
-                type="button"
-                onClick={(e) => handleSubmit(e, false)}
+                onClick={handleDraftClick}
                 disabled={loading}
                 className="px-6 py-3 rounded-lg font-medium text-white bg-[#333] hover:bg-[#444] border border-[#555] transition-colors flex items-center gap-2"
               >
                  <Save className="w-5 h-5" />
-                 Salvar Cadastro Inicial
+                 {loading ? 'Salvando...' : 'Salvar Rascunho'}
               </button>
 
               <button
@@ -1315,7 +1509,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                 className="px-8 py-3 rounded-lg font-bold transition-all flex items-center gap-2 bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] shadow-[0_0_15px_rgba(0,255,136,0.2)] hover:shadow-[0_0_25px_rgba(0,255,136,0.4)] cursor-pointer"
               >
                 {loading ? <Clock className="w-5 h-5 animate-spin" /> : <CheckCircle2 className="w-5 h-5" />}
-                {loading ? 'Salvando...' : 'Finalizar Cadastro'}
+                Finalizar Cadastro
               </button>
             </div>
           </div>
@@ -1330,7 +1524,9 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                 Campos Pendentes ({missingFields.length})
               </h3>
               <p className="text-[#a0a0a0] mb-4">
-                Existem campos obrigatórios não preenchidos. Deseja salvar mesmo assim?
+                Existem campos obrigatórios não preenchidos.
+                <br />
+                Você pode voltar para corrigir ou forçar a liberação para o planejamento.
               </p>
               
               <div className="flex-1 overflow-y-auto bg-[#121212] p-3 rounded border border-[#333] mb-6">
@@ -1349,10 +1545,10 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                   Voltar e Corrigir
                 </button>
                 <button
-                  onClick={(e) => handleSubmit(e, true)}
+                  onClick={(e) => handleSubmit(e, true)} // Força salvar como PLANEJADO (libera para produção)
                   className="px-5 py-2.5 rounded-lg bg-[#ffd700] text-[#1a1a1a] font-bold hover:bg-[#ffed4a] transition-colors shadow-lg"
                 >
-                  Salvar mesmo assim
+                  Liberar para Planejamento
                 </button>
               </div>
             </div>
