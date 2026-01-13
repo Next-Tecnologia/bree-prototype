@@ -509,8 +509,10 @@ export async function registerAssembly(data: AssembleDTO): Promise<ProductionLog
           }
 
           // ✅ OP validada - todas as bobinas são da mesma OP
-          // const sharedOP = Array.from(uniqueOPs)[0] as string;
-          // Nota: sharedOP pode ser usado futuramente para vincular o núcleo à mesma OP
+          const sharedOP = Array.from(uniqueOPs)[0] as string;
+          
+          // Guardar OP para vincular ao núcleo
+          data.productionOrderId = sharedOP;
         }
         
         // 4. Consumir Filhos
@@ -542,6 +544,7 @@ export async function registerAssembly(data: AssembleDTO): Promise<ProductionLog
                 .insert({
                     item_code: newItemCode,
                     project_id: projectUuid,
+                    production_order_id: data.productionOrderId,  // ✅ VINCULAR À OP
                     current_station_id: data.stationId,
                     status: 'in-progress'
                 })
@@ -568,6 +571,7 @@ export async function registerAssembly(data: AssembleDTO): Promise<ProductionLog
                     session_id: data.sessionId,
                     station_id: data.stationId,
                     project_id: projectUuid,
+                    production_order_id: data.productionOrderId,  // ✅ VINCULAR À OP
                     work_item_id: newItem.id,
                     action: 'FINISH',
                     quantity: 1,

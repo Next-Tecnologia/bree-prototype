@@ -133,7 +133,8 @@ export function StationLayout({
   useEffect(() => {
     if (logic.flowStep === 'select-op' && logic.selectedProject) {
       console.log('🔄 Buscando OPs para o projeto:', logic.selectedProject.id);
-      // ✅ Passar stationId para buscar progresso específico desta estação
+      
+      // Buscar OPs imediatamente
       api.productionOrders.getByProject(logic.selectedProject.id!, stationId)
         .then(ops => {
           console.log('✅ OPs encontradas:', ops);
@@ -638,10 +639,21 @@ export function StationLayout({
                     {projectOPs.length > 0 ? (
                       projectOPs.map((op: any) => {
                         const coilsPerCap = logic.selectedProject?.specifications?.coilsPerCapacitor || 1;
-                        const totalCoils = (op.quantityPieces || 0) * coilsPerCap;
+                        
+                        // ✅ CORREÇÃO: Para montagem-nucleo e estações posteriores, a unidade é capacitores, não bobinas
+                        const isCapacitorStation = ['montagem-nucleo', 'solda-aluminio', 'solda-componentes', 
+                                                     'montagem-caixa', 'teste-seco', 'solda-tampa', 
+                                                     'autoclave', 'maquina-impregnacao', 'estufa', 
+                                                     'laboratorio', 'pintura', 'embalagem'].includes(stationId);
+                        
+                        const totalUnits = isCapacitorStation 
+                          ? (op.quantityPieces || 0)  // Capacitores (não multiplicar)
+                          : (op.quantityPieces || 0) * coilsPerCap;  // Bobinas
+                        
                         const produced = op.producedQuantity || 0;
-                        const progress = totalCoils > 0 ? Math.min(100, Math.round((produced / totalCoils) * 100)) : 0;
+                        const progress = totalUnits > 0 ? Math.min(100, Math.round((produced / totalUnits) * 100)) : 0;
                         const isCompleted = progress >= 100;
+                        const unitLabel = isCapacitorStation ? 'Capacitores' : 'Bobinas';
 
                         return (
                         <button 
@@ -662,7 +674,7 @@ export function StationLayout({
                                  </span>
                               </div>
                               <div className="text-[#a0a0a0] text-sm">
-                                Meta: <span className="text-white font-bold">{op.quantityPieces} Capacitores</span> ({totalCoils} Bobinas)
+                                Meta: <span className="text-white font-bold">{op.quantityPieces} Capacitores</span> ({(op.quantityPieces || 0) * coilsPerCap} Bobinas)
                               </div>
                               <div className="text-[#a0a0a0] text-sm flex items-center gap-2">
                                 Status: <span className={`capitalize ${op.status === 'in-progress' ? 'text-[#ffd700]' : 'text-white'}`}>{op.status}</span>
@@ -681,7 +693,7 @@ export function StationLayout({
                              />
                           </div>
                           <div className="flex justify-between text-xs mt-1 text-[#a0a0a0]">
-                             <span>{produced} / {totalCoils} Bobinas</span>
+                             <span>{produced} / {totalUnits} {unitLabel}</span>
                              <span>{progress}%</span>
                           </div>
                         </button>

@@ -112,7 +112,8 @@ export function WeldingStation({
       if (logic.selectedProject && logic.flowStep === 'operation') {
         setIsLoadingQueue(true);
         try {
-          const queue = await api.stations.getQueue(stationId);
+          // ✅ CORREÇÃO: Filtrar fila por OP se houver uma selecionada
+          const queue = await api.stations.getQueue(stationId, logic.selectedOP?.id);
           console.log(`📦 Fila de ${stationId}:`, queue);
           
           // Filtrar apenas items do projeto selecionado
@@ -136,7 +137,7 @@ export function WeldingStation({
     // Auto-refresh a cada 30 segundos
     const interval = setInterval(fetchQueue, 30000);
     return () => clearInterval(interval);
-  }, [logic.selectedProject, logic.flowStep, stationId, processedCount]); // Atualiza quando processar item
+  }, [logic.selectedProject, logic.selectedOP, logic.flowStep, stationId, processedCount]); // ✅ Atualiza quando mudar OP
 
   // Focus management
   useEffect(() => {

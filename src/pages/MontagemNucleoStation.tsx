@@ -81,7 +81,7 @@ export function MontagemNucleoStationV2() {
     } finally {
       setIsLoading(false);
     }
-  }, []);
+  }, [logic.selectedOP]); // ✅ CORREÇÃO: Adicionar dependência para atualizar fila quando OP mudar
 
   // ✅ useEffect separado para polling
   useEffect(() => {
