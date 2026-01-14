@@ -424,10 +424,11 @@ export const api = {
     assemble: (data: {
       sessionId: string;
       stationId: string;
-      projectId: string; // ID ou PI-Item
+      projectId: string;
+      productionOrderId?: string;  // ✅ ADICIONAR
       childItemCodes?: string[];
       quantity?: number;
-    }) => 
+    }) =>
       fetchAPI(`${API_URL}/api/production/assemble`, {
         method: 'POST',
         body: JSON.stringify(data),

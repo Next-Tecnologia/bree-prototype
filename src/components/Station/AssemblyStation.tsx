@@ -209,6 +209,7 @@ export function AssemblyStation({
         sessionId: logic.sessionId,
         stationId: stationId,
         projectId: `${logic.selectedProject.piNumber}-${logic.selectedProject.item}`,
+        productionOrderId: logic.selectedOP?.id,  // ✅ CORRIGIDO: Passar OP para o backend
         childItemCodes: scannedItems,
         quantity: 1
       });

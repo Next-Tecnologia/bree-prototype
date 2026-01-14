@@ -215,16 +215,17 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
   }
   
   // ✅ CONSUMO FIFO: Se não tem itemCode e NÃO é Bobinagem, consumir item mais antigo
+  // ✅ CORRIGIDO: Agora passa productionOrderId para respeitar OP da sessão
   if (!data.itemCode && data.stationId !== 'bobinagem' && !data.stationId.includes('bobinagem') && projectUuid) {
     try {
-      const oldestItem = await getOldestItemInQueue(data.stationId, projectUuid);
+      const oldestItem = await getOldestItemInQueue(data.stationId, projectUuid, data.productionOrderId);
       
       if (oldestItem) {
         data.itemCode = oldestItem.item_code;
         workItemId = oldestItem.id;
         console.log(`📦 Consumo FIFO automático: ${data.itemCode}`);
       } else {
-        console.warn(`⚠️ Fila vazia em ${data.stationId}, registrando sem work_item`);
+        console.warn(`⚠️ Fila vazia em ${data.stationId}${data.productionOrderId ? ` para OP ${data.productionOrderId}` : ''}, registrando sem work_item`);
       }
     } catch (err) {
       console.error('Erro ao consumir FIFO:', err);
@@ -418,21 +419,32 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
 
 /**
  * Busca múltiplos itens mais antigos na fila de uma estação (FIFO)
+ * ✅ CORRIGIDO: Agora filtra por production_order_id para respeitar OP da sessão
  */
 async function getOldestItemsInQueue(
   stationId: string,
   projectId: string,
-  limit: number
+  limit: number,
+  productionOrderId?: string
 ): Promise<{ id: string; item_code: string }[]> {
   try {
-    const { data, error } = await supabase
+    let query = supabase
       .from('work_items')
       .select('id, item_code')
       .eq('current_station_id', stationId)
       .eq('project_id', projectId)
-      .eq('status', 'in-progress')
+      .eq('status', 'in-progress');
+    
+    // ✅ Filtrar por OP se fornecida
+    if (productionOrderId) {
+      query = query.eq('production_order_id', productionOrderId);
+    }
+    
+    query = query
       .order('created_at', { ascending: true })
       .limit(limit);
+    
+    const { data, error } = await query;
     
     if (error) return [];
     return data || [];
@@ -483,12 +495,17 @@ export async function registerAssembly(data: AssembleDTO): Promise<ProductionLog
             
             if (items) childItemsToConsume = items;
         } else {
-            // FIFO
-            childItemsToConsume = await getOldestItemsInQueue(data.stationId, project.id, totalItemsNeeded);
+            // ✅ FIFO CORRIGIDO: Agora passa productionOrderId para respeitar OP da sessão
+            childItemsToConsume = await getOldestItemsInQueue(data.stationId, project.id, totalItemsNeeded, data.productionOrderId);
         }
         
         if (childItemsToConsume.length < totalItemsNeeded) {
-             throw new Error(`Quantidade insuficiente de bobinas. Necessário: ${totalItemsNeeded}, Disponível: ${childItemsToConsume.length}`);
+             const opInfo = data.productionOrderId ? ` da OP selecionada` : '';
+             throw new Error(
+               `❌ Quantidade insuficiente de bobinas${opInfo}.\n\n` +
+               `Necessário: ${totalItemsNeeded} bobinas\n` +
+               `Disponível: ${childItemsToConsume.length} bobina(s)${opInfo ? `\n\n💡 Verifique se há bobinas de outras OPs na fila` : ''}`
+             );
         }
 
         // 3. Validar OP única nas bobinas
@@ -866,32 +883,43 @@ export async function getActiveSessions(operatorId: string) {
 /**
  * Busca o item mais antigo na fila de uma estação (FIFO)
  * Usado para consumo automático quando NS não é escaneado
+ * ✅ CORRIGIDO: Agora filtra por production_order_id para respeitar OP da sessão
  * 
  * @param stationId - ID da estação
  * @param projectId - UUID do projeto
+ * @param productionOrderId - ID da OP para filtrar (opcional)
  * @returns Work item mais antigo ou null
  */
 async function getOldestItemInQueue(
   stationId: string,
-  projectId: string
+  projectId: string,
+  productionOrderId?: string
 ): Promise<{ id: string; item_code: string } | null> {
   try {
-    const { data, error } = await supabase
+    let query = supabase
       .from('work_items')
       .select('id, item_code')
       .eq('current_station_id', stationId)
       .eq('project_id', projectId)
-      .eq('status', 'in-progress')
+      .eq('status', 'in-progress');
+    
+    // ✅ Filtrar por OP se fornecida
+    if (productionOrderId) {
+      query = query.eq('production_order_id', productionOrderId);
+    }
+    
+    query = query
       .order('created_at', { ascending: true })
-      .limit(1)
-      .single();
+      .limit(1);
+    
+    const { data, error } = await query.single();
     
     if (error || !data) {
-      console.log(`ℹ️ Nenhum item encontrado na fila de ${stationId}`);
+      console.log(`ℹ️ Nenhum item encontrado na fila de ${stationId}${productionOrderId ? ` (OP: ${productionOrderId})` : ''}`);
       return null;
     }
     
-    console.log(`✅ Consumo FIFO: ${data.item_code}`);
+    console.log(`✅ Consumo FIFO: ${data.item_code}${productionOrderId ? ` (OP: ${productionOrderId})` : ''}`);
     return data;
   } catch (error) {
     console.error('❌ Erro ao buscar item mais antigo:', error);
