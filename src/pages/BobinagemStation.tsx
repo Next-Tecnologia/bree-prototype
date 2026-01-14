@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Minus, Barcode, ScanLine } from 'lucide-react';
+import { Barcode, ScanLine } from 'lucide-react';
 import { useStationLogic } from '../hooks/useStationLogic';
 import { StationLayout } from '../components/Layout/StationLayout';
 import { TimerDisplay } from '../components/TimerDisplay';
@@ -173,26 +173,6 @@ export function BobinagemStationV2() {
     }
   };
 
-  const handleDecrementCoil = async () => {
-    if (logic.isPaused) return;
-    if (coilCount > 0) {
-      const reason = prompt('Justifique a redução:');
-      if (reason) {
-        setCoilCount(prev => prev - 1);
-        
-        // Registrar decremento no backend com justificativa
-        const itemCode = `${logic.selectedProject?.piNumber}-${logic.selectedProject?.item}/BOB-${String(coilCount).padStart(4, '0')}`;
-        
-        try {
-          await logic.logProduction(itemCode, -1, 'NOK', `Decremento: ${reason}`);
-          console.log('✅ Decremento registrado:', itemCode, reason);
-        } catch (error) {
-          console.error('❌ Erro ao registrar decremento:', error);
-        }
-      }
-    }
-  };
-
   // Meta: Baseada no tempo padrão do projeto (Ciclo em minutos)
   const stationTime = logic.selectedProject?.stationTimes?.find(st => st.stationId === 'bobinagem');
   const timePerUnit = stationTime?.timePerUnit || 10; // Fallback 10 min
@@ -243,7 +223,7 @@ export function BobinagemStationV2() {
                     {logic.isPaused ? <span className="text-[#ffd700]">Pausado</span> : 'Sessão Ativa'}
                 </div>
                 <div className="flex flex-col items-end gap-1">
-                    <div className="font-bold text-white bg-[#00ff88]/10 px-3 py-1 rounded text-sm border border-[#00ff88]/20 text-[#00ff88]">
+                    <div className="font-bold bg-[#00ff88]/10 px-3 py-1 rounded text-sm border border-[#00ff88]/20 text-[#00ff88]">
                     {logic.selectedMachine?.name}
                     </div>
                     <div className="text-xs text-[#a0a0a0] font-medium bg-[#3a3a3a] px-2 py-0.5 rounded border border-[#444]">
@@ -264,28 +244,15 @@ export function BobinagemStationV2() {
                 </div>
             </div>
 
-            {/* Botões de Ação */}
-            <div className="flex items-center justify-center gap-6 md:gap-12 w-full">
-                {/* Botão Menos */}
-                <button 
-                    onClick={handleDecrementCoil} 
-                    disabled={coilCount === 0 || logic.isPaused}
-                    className={`w-20 h-20 md:w-24 md:h-24 rounded-2xl flex items-center justify-center transition-all active:scale-95 border-2 shadow-lg ${
-                    coilCount > 0 && !logic.isPaused
-                        ? 'bg-[#2a2a2a] hover:bg-[#ff4444] text-white border-[#444] hover:border-[#ff4444]' 
-                        : 'bg-[#222] text-[#444] border-[#333] cursor-not-allowed'
-                    }`}
-                >
-                    <Minus className="w-8 h-8 md:w-10 md:h-10" />
-                </button>
-                
+            {/* Botão de Ação */}
+            <div className="flex items-center justify-center w-full">
                 {/* Botão Registrar (Foca no Input / Simula Scan) */}
                 <button 
                     onClick={(e) => {
                     handleIncrementCoil(e);
                     }} 
                     disabled={logic.isPaused || cooldownSeconds > 0 || isRegistering}
-                    className={`flex-1 max-w-md h-24 md:h-32 rounded-3xl font-bold text-2xl md:text-4xl flex items-center justify-center gap-4 transition-all active:scale-98 group border-4 ${
+                    className={`max-w-2xl w-full h-24 md:h-32 rounded-3xl font-bold text-2xl md:text-4xl flex items-center justify-center gap-4 transition-all active:scale-98 group border-4 ${
                     logic.isPaused || cooldownSeconds > 0 || isRegistering
                         ? 'bg-[#222] text-[#444] border-[#333] cursor-not-allowed' 
                         : 'bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] shadow-[0_0_30px_rgba(0,255,136,0.3)] hover:shadow-[0_0_40px_rgba(0,255,136,0.5)] border-[#00ff88] hover:border-[#ccffdd]'

@@ -11,23 +11,6 @@
 const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
 
 /**
- * Tipos de resposta da API
- */
-interface ApiSuccessResponse<T = any> {
-  success: true;
-  data: T;
-  message?: string;
-}
-
-interface ApiErrorResponse {
-  success: false;
-  error: string;
-  message?: string;
-}
-
-type ApiResponse<T = any> = ApiSuccessResponse<T> | ApiErrorResponse;
-
-/**
  * Helper para realizar requisições HTTP com tratamento de erros
  */
 async function fetchAPI<T = any>(
@@ -763,7 +746,7 @@ export const api = {
   productionOrders: {
     create: (data: {
       projectId: string;
-      quantity: number;
+      quantityPieces: number;
       dueDate?: string;
       priority?: string;
       notes?: string;

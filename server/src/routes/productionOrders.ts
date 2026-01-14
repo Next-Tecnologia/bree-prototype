@@ -20,7 +20,7 @@ router.post('/', async (req, res) => {
  * Lista todas as Ordens de Produção
  * GET /api/production-orders
  */
-router.get('/', async (req, res) => {
+router.get('/', async (_req, res) => {
   try {
     const orders = await productionOrderService.getAllOrders();
     res.json(orders);

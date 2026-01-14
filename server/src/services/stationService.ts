@@ -11,9 +11,9 @@ import { supabase } from '../config/supabase.js';
 import { Station, WorkItem } from '../types/index.js';
 
 /**
- * Lista todas as estações
+ * Lista todas as estações com métricas em tempo real
  * 
- * @returns Lista de estações
+ * @returns Lista de estações enriquecidas com métricas
  */
 export async function getAllStations(): Promise<Station[]> {
   const { data, error } = await supabase
@@ -23,6 +23,93 @@ export async function getAllStations(): Promise<Station[]> {
   if (error) {
     throw new Error(`Erro ao buscar estações: ${error.message}`);
   }
+  
+  // Início do dia para filtros
+  const startOfDay = new Date();
+  startOfDay.setHours(0, 0, 0, 0);
+  
+  // ✅ NOVO: Enriquecer cada estação com métricas em tempo real
+  const enrichedStations = await Promise.all(
+    (data || []).map(async (station) => {
+      try {
+        // 1. Produção do dia
+        const { data: productionLogs } = await supabase
+          .from('production_logs')
+          .select('quantity')
+          .eq('station_id', station.id)
+          .eq('action', 'FINISH')
+          .gte('created_at', startOfDay.toISOString());
+        
+        const productsProcessedToday = productionLogs?.reduce(
+          (sum, log) => sum + (log.quantity || 0), 0
+        ) || 0;
+        
+        // 2. Tamanho da fila
+        const { count: queueCount } = await supabase
+          .from('work_items')
+          .select('*', { count: 'exact' })
+          .eq('current_station_id', station.id)
+          .eq('status', 'in-progress');
+        
+        // 3. Tempo médio (últimas 10 produções)
+        const { data: recentLogs } = await supabase
+          .from('production_logs')
+          .select('created_at')
+          .eq('station_id', station.id)
+          .eq('action', 'FINISH')
+          .order('created_at', { ascending: false })
+          .limit(10);
+        
+        let averageTimeSeconds = null;
+        if (recentLogs && recentLogs.length > 1) {
+          const intervals: number[] = [];
+          for (let i = 1; i < recentLogs.length; i++) {
+            const prevLog = recentLogs[i-1];
+            const currLog = recentLogs[i];
+            if (prevLog && currLog) {
+              const diff = new Date(prevLog.created_at).getTime() 
+                         - new Date(currLog.created_at).getTime();
+              intervals.push(diff / 1000);
+            }
+          }
+          if (intervals.length > 0) {
+            averageTimeSeconds = intervals.reduce((a,b) => a+b, 0) / intervals.length;
+          }
+        }
+        
+        // 4. Eficiência (baseada em produção vs tempo disponível)
+        const hoursToday = (Date.now() - startOfDay.getTime()) / (1000 * 60 * 60);
+        const expectedRate = 5; // unidades por hora (assumindo meta padrão)
+        const expectedProduction = hoursToday * expectedRate;
+        const efficiency = expectedProduction > 0 
+          ? Math.min(100, Math.round((productsProcessedToday / expectedProduction) * 100))
+          : 0;
+        
+        // 5. Detectar gargalo (fila > 10)
+        const isBottleneck = (queueCount || 0) > 10;
+        
+        return {
+          ...station,
+          products_processed_today: productsProcessedToday,
+          queue_count: queueCount || 0,
+          average_time_seconds: averageTimeSeconds,
+          efficiency_percentage: efficiency,
+          is_bottleneck: isBottleneck
+        };
+      } catch (err) {
+        console.error(`Erro ao enriquecer estação ${station.id}:`, err);
+        // Em caso de erro, retornar estação com valores padrão
+        return {
+          ...station,
+          products_processed_today: 0,
+          queue_count: 0,
+          average_time_seconds: null,
+          efficiency_percentage: 0,
+          is_bottleneck: false
+        };
+      }
+    })
+  );
   
   // Ordem correta da linha de produção
   const stationOrder = [
@@ -43,7 +130,7 @@ export async function getAllStations(): Promise<Station[]> {
   ];
   
   // Ordenar estações de acordo com o fluxo de produção
-  const sortedData = (data || []).sort((a, b) => {
+  const sortedData = enrichedStations.sort((a, b) => {
     const indexA = stationOrder.indexOf(a.id);
     const indexB = stationOrder.indexOf(b.id);
     

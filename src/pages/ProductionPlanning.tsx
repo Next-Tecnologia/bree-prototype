@@ -1,15 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { 
   Calendar, 
-  Clock, 
-  AlertTriangle, 
-  CheckCircle, 
   TrendingUp, 
   ArrowLeft,
   Plus,
-  Filter,
-  MoreVertical,
-  Factory
+  Factory,
+  ChevronDown,
+  ChevronUp,
+  Package
 } from 'lucide-react';
 import { api } from '../services/api';
 import { Project, ProductionOrder, StationTime } from '../types';
@@ -18,11 +16,6 @@ import { useNavigate } from 'react-router-dom';
 interface ProductionPlanningProps {
   onBack?: () => void;
 }
-
-// Configurações de Turno
-const HOURS_PER_SHIFT = 8;
-const SHIFTS_PER_DAY = 2;
-const MINUTES_PER_DAY = HOURS_PER_SHIFT * SHIFTS_PER_DAY * 60;
 
 // Estações e Tempos Padrão (Fallback se não tiver no projeto)
 const DEFAULT_STATIONS = [
@@ -46,8 +39,9 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
   const navigate = useNavigate();
   const [projects, setProjects] = useState<Project[]>([]);
   const [orders, setOrders] = useState<ProductionOrder[]>([]);
-  const [loading, setLoading] = useState(true);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
+  const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
+  const [projectOrders, setProjectOrders] = useState<Record<string, ProductionOrder[]>>({});
   const [showCreateModal, setShowCreateModal] = useState(false);
   
   // Form Create Order
@@ -60,7 +54,6 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
   }, []);
 
   const loadData = async () => {
-    setLoading(true);
     try {
       const [projectsData, ordersData] = await Promise.all([
         api.projects.getAll(),
@@ -71,8 +64,28 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
       setOrders(ordersData);
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
-    } finally {
-      setLoading(false);
+    }
+  };
+
+  const handleExpandProject = async (project: Project) => {
+    const projectId = project.id!;
+    
+    // Se já está expandido, colapsa
+    if (expandedProjectId === projectId) {
+      setExpandedProjectId(null);
+      return;
+    }
+    
+    // Expande e busca as OPs se ainda não foram carregadas
+    setExpandedProjectId(projectId);
+    
+    if (!projectOrders[projectId]) {
+      try {
+        const ops = await api.productionOrders.getByProject(projectId);
+        setProjectOrders(prev => ({ ...prev, [projectId]: ops }));
+      } catch (error) {
+        console.error('Erro ao buscar OPs do projeto:', error);
+      }
     }
   };
 
@@ -83,12 +96,19 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
     try {
       await api.productionOrders.create({
         projectId: selectedProject.id!,
-        quantity: parseInt(newOrderQuantity),
+        quantityPieces: parseInt(newOrderQuantity),
         dueDate: newOrderDate ? new Date(newOrderDate).toISOString() : undefined,
         priority: 'medium'
       });
       setShowCreateModal(false);
-      loadData(); // Recarregar
+      
+      // Recarregar dados e atualizar OPs do projeto
+      await loadData();
+      if (selectedProject.id) {
+        const ops = await api.productionOrders.getByProject(selectedProject.id);
+        setProjectOrders(prev => ({ ...prev, [selectedProject.id!]: ops }));
+      }
+      
       alert('Ordem de Produção criada com sucesso!');
     } catch (error) {
       console.error('Erro ao criar OP:', error);
@@ -210,21 +230,6 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
     return days;
   }, []);
 
-  const getBarPosition = (start: number, end: number, dayStart: number) => {
-    const dayEnd = dayStart + 24 * 60 * 60 * 1000;
-    // Se não intercepta o dia
-    if (end < dayStart || start > dayEnd) return null;
-    
-    // Calcular largura e offset dentro do dia (em %)
-    const effectiveStart = Math.max(start, dayStart);
-    const effectiveEnd = Math.min(end, dayEnd);
-    
-    const left = ((effectiveStart - dayStart) / (24 * 60 * 60 * 1000)) * 100;
-    const width = ((effectiveEnd - effectiveStart) / (24 * 60 * 60 * 1000)) * 100;
-    
-    return { left: `${left}%`, width: `${width}%` };
-  };
-
   const handleBack = () => {
     if (onBack) onBack();
     else navigate('/');
@@ -276,50 +281,159 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
                   <div className="text-center text-[#666] py-8">Nenhum projeto encontrado</div>
                 ) : (
                   projects.map(project => {
-                    const projectOrders = orders.filter(o => o.projectId === project.id);
-                    const totalPlanned = projectOrders.reduce((sum, o) => sum + (o.quantityPieces || 0), 0);
-                    const remaining = (project.quantityPieces || project.totalCoils / 6) - totalPlanned; // Approx calc
+                    const allProjectOrders = orders.filter(o => o.projectId === project.id);
+                    const totalPlanned = allProjectOrders.reduce((sum, o) => sum + (o.quantityPieces || 0), 0);
+                    const remaining = (project.quantityPieces || project.totalCoils / 6) - totalPlanned;
+                    const isExpanded = expandedProjectId === project.id;
+                    const ops = projectOrders[project.id!] || [];
                     
                     return (
                       <div 
                         key={project.id} 
-                        className={`p-4 rounded-lg border cursor-pointer transition-all ${selectedProject?.id === project.id ? 'bg-[#00ff88]/10 border-[#00ff88]' : 'bg-[#1a1a1a] border-[#333] hover:border-[#555]'}`}
-                        onClick={() => {
-                          setSelectedProject(project);
-                          setNewOrderQuantity(remaining > 0 ? remaining.toString() : '0');
-                        }}
+                        className={`rounded-lg border transition-all ${isExpanded ? 'bg-[#00ff88]/10 border-[#00ff88]' : 'bg-[#1a1a1a] border-[#333] hover:border-[#555]'}`}
                       >
-                        <div className="flex justify-between items-start mb-2">
-                          <span className="font-mono text-[#00ff88] font-bold text-sm">{project.piNumber}-{project.item}</span>
-                          <span className="text-xs px-2 py-0.5 rounded bg-[#333] text-white">{project.status}</span>
-                        </div>
-                        <h3 className="text-white font-medium text-sm mb-1">{project.model}</h3>
-                        <p className="text-[#888] text-xs mb-3">{project.customerName}</p>
-                        
-                        <div className="flex justify-between items-center text-xs pt-2 border-t border-[#333]">
-                          <span className="text-[#aaa]">Qtd Total: {project.quantityPieces || '-'}</span>
-                          <span className={`${
-                            remaining > 0 
-                              ? 'text-[#ff9900]' 
-                              : remaining === 0 
-                              ? 'text-[#00ff88]' 
-                              : 'text-[#33ccff]'
-                          }`}>
-                            {remaining > 0 
-                              ? `Restante: ${remaining}` 
-                              : remaining === 0 
-                              ? 'Restante: 0' 
-                              : `Sobressalente: ${Math.abs(remaining)}`}
-                          </span>
+                        {/* Card Header - Clicável */}
+                        <div 
+                          className="p-4 cursor-pointer"
+                          onClick={() => handleExpandProject(project)}
+                        >
+                          <div className="flex justify-between items-start mb-2">
+                            <span className="font-mono text-[#00ff88] font-bold text-sm">{project.piNumber}-{project.item}</span>
+                            <div className="flex items-center gap-2">
+                              <span className="text-xs px-2 py-0.5 rounded bg-[#333] text-white">{project.status}</span>
+                              {isExpanded ? <ChevronUp className="w-4 h-4 text-[#00ff88]" /> : <ChevronDown className="w-4 h-4 text-[#888]" />}
+                            </div>
+                          </div>
+                          <h3 className="text-white font-medium text-sm mb-1">{project.model}</h3>
+                          <p className="text-[#888] text-xs mb-3">{project.customerName}</p>
+                          
+                          <div className="flex justify-between items-center text-xs pt-2 border-t border-[#333]">
+                            <span className="text-[#aaa]">Qtd Total: {project.quantityPieces || '-'}</span>
+                            <span className={`${
+                              remaining > 0 
+                                ? 'text-[#ff9900]' 
+                                : remaining === 0 
+                                ? 'text-[#00ff88]' 
+                                : 'text-[#33ccff]'
+                            }`}>
+                              {remaining > 0 
+                                ? `Restante: ${remaining}` 
+                                : remaining === 0 
+                                ? 'Restante: 0' 
+                                : `Sobressalente: ${Math.abs(remaining)}`}
+                            </span>
+                          </div>
                         </div>
 
-                        {selectedProject?.id === project.id && (
-                          <button 
-                            onClick={(e) => { e.stopPropagation(); setShowCreateModal(true); }}
-                            className="mt-3 w-full bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] text-xs font-bold py-2 rounded flex items-center justify-center gap-1"
-                          >
-                            <Plus className="w-3 h-3" /> Criar OP
-                          </button>
+                        {/* Área Expansível - OPs */}
+                        {isExpanded && (
+                          <div className="border-t border-[#333] animate-in slide-in-from-top duration-200">
+                            <div className="p-4 space-y-3">
+                              <div className="flex items-center gap-2 text-sm font-bold text-white mb-3">
+                                <Package className="w-4 h-4 text-[#00ff88]" />
+                                <span>Ordens de Produção ({ops.length})</span>
+                              </div>
+
+                              {ops.length === 0 ? (
+                                <div className="text-center text-[#666] text-xs py-4 bg-[#111] rounded border border-[#333]">
+                                  Nenhuma OP criada ainda
+                                </div>
+                              ) : (
+                                <div className="space-y-2 max-h-[300px] overflow-y-auto pr-1">
+                                  {ops.map(op => {
+                                    // Buscar o projeto para pegar coilsPerCapacitor
+                                    const opProject = projects.find(p => p.id === op.projectId);
+                                    const coilsPerCap = opProject?.specifications?.coilsPerCapacitor || 6;
+                                    
+                                    // Cálculos de progresso
+                                    const producedCoils = op.producedQuantity || 0;
+                                    const totalCoilsNeeded = op.quantityPieces * coilsPerCap;
+                                    const coilProgress = totalCoilsNeeded > 0 ? (producedCoils / totalCoilsNeeded) * 100 : 0;
+                                    
+                                    const completedCapacitors = Math.floor(producedCoils / coilsPerCap);
+                                    const capProgress = op.quantityPieces > 0 ? (completedCapacitors / op.quantityPieces) * 100 : 0;
+                                    
+                                    return (
+                                      <div key={op.id} className="bg-[#111] p-3 rounded border border-[#333] hover:border-[#444] transition-colors">
+                                        <div className="flex justify-between items-start mb-2">
+                                          <span className="font-mono text-xs text-[#00ff88] font-bold">{op.orderNumber}</span>
+                                          <span className={`text-[10px] px-2 py-0.5 rounded ${
+                                            op.status === 'completed' ? 'bg-green-500/20 text-green-400' :
+                                            op.status === 'in-progress' ? 'bg-blue-500/20 text-blue-400' :
+                                            'bg-gray-500/20 text-gray-400'
+                                          }`}>
+                                            {op.status === 'planned' ? 'Planejado' :
+                                             op.status === 'in-progress' ? 'Em Progresso' :
+                                             op.status === 'completed' ? 'Concluído' : op.status}
+                                          </span>
+                                        </div>
+                                        
+                                        <div className="space-y-1 text-xs text-[#aaa]">
+                                          <div className="flex justify-between">
+                                            <span>Quantidade:</span>
+                                            <span className="text-white font-mono">{op.quantityPieces} capacitores</span>
+                                          </div>
+                                          {op.dueDate && (
+                                            <div className="flex justify-between">
+                                              <span>Entrega:</span>
+                                              <span className="text-white">{new Date(op.dueDate).toLocaleDateString('pt-BR')}</span>
+                                            </div>
+                                          )}
+                                        </div>
+
+                                        {/* Barra de Progresso - Bobinas */}
+                                        <div className="mt-3">
+                                          <div className="flex justify-between text-[10px] text-[#888] mb-1">
+                                            <span>Bobinas: {producedCoils}/{totalCoilsNeeded}</span>
+                                            <span>{Math.round(coilProgress)}%</span>
+                                          </div>
+                                          <div className="h-1.5 bg-[#222] rounded-full overflow-hidden">
+                                            <div 
+                                              className={`h-full transition-all duration-500 ${
+                                                coilProgress === 100 ? 'bg-blue-400' :
+                                                coilProgress > 0 ? 'bg-blue-500' : 'bg-gray-600'
+                                              }`}
+                                              style={{ width: `${Math.min(coilProgress, 100)}%` }}
+                                            />
+                                          </div>
+                                        </div>
+
+                                        {/* Barra de Progresso - Capacitores */}
+                                        <div className="mt-2">
+                                          <div className="flex justify-between text-[10px] text-[#888] mb-1">
+                                            <span>Capacitores: {completedCapacitors}/{op.quantityPieces}</span>
+                                            <span>{Math.round(capProgress)}%</span>
+                                          </div>
+                                          <div className="h-1.5 bg-[#222] rounded-full overflow-hidden">
+                                            <div 
+                                              className={`h-full transition-all duration-500 ${
+                                                capProgress === 100 ? 'bg-green-500' :
+                                                capProgress > 0 ? 'bg-emerald-500' : 'bg-gray-600'
+                                              }`}
+                                              style={{ width: `${Math.min(capProgress, 100)}%` }}
+                                            />
+                                          </div>
+                                        </div>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              )}
+
+                              {/* Botão Criar OP */}
+                              <button 
+                                onClick={(e) => { 
+                                  e.stopPropagation(); 
+                                  setSelectedProject(project);
+                                  setNewOrderQuantity(remaining > 0 ? remaining.toString() : '0');
+                                  setShowCreateModal(true); 
+                                }}
+                                className="w-full bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] text-xs font-bold py-2.5 rounded flex items-center justify-center gap-2 transition-colors"
+                              >
+                                <Plus className="w-4 h-4" /> Criar Nova OP
+                              </button>
+                            </div>
+                          </div>
                         )}
                       </div>
                     );

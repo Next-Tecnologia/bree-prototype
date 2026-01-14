@@ -1,5 +1,4 @@
-import React from 'react';
-import { Activity, Target, Layers, BarChart3, TrendingUp, AlertTriangle } from 'lucide-react';
+import { Activity, Target, Layers, BarChart3, TrendingUp } from 'lucide-react';
 import { MetricCard } from './MetricCard';
 
 interface ProductionMetricsProps {
@@ -7,6 +6,7 @@ interface ProductionMetricsProps {
     averageOEE: number;
     ftt: number;
     totalProduction: number;
+    capacitorsAssembled: number; // ✅ NOVO
     activeStations: number;
   } | null;
   wipCount: number;
@@ -24,14 +24,14 @@ export function ProductionMetrics({ metrics, wipCount, loading = false }: Produc
     );
   }
 
-  const { averageOEE, ftt, totalProduction } = metrics;
+  const { averageOEE, ftt, totalProduction, capacitorsAssembled } = metrics;
   
   // Arredondar valores
   const oee = Math.round(averageOEE || 0);
   const fttValue = Math.round(ftt || 0);
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 gap-6 h-full">
+    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6 h-full">
       
       {/* OEE - The most important Lean Metric */}
       <MetricCard
@@ -64,15 +64,26 @@ export function ProductionMetrics({ metrics, wipCount, loading = false }: Produc
         color="purple"
       />
 
-      {/* Throughput - Output Metric */}
+      {/* ✅ NOVO: Peças Prontas (Pintura) */}
       <MetricCard
-        title="Produção Hoje"
+        title="Peças Prontas"
         value={totalProduction}
+        subtext="Saída da Pintura"
         trend="up"
         trendValue="Hoje"
-        trendLabel=""
         icon={<BarChart3 className="w-5 h-5" />}
         color="green"
+      />
+
+      {/* ✅ NOVO: Capacitores Montados (Solda Tampa) */}
+      <MetricCard
+        title="Capacitores Montados"
+        value={capacitorsAssembled}
+        subtext="Saída da Solda Tampa"
+        trend="up"
+        trendValue="Hoje"
+        icon={<TrendingUp className="w-5 h-5" />}
+        color="blue"
       />
     </div>
   );

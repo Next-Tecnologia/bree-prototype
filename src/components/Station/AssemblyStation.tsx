@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Play, Square, ScanLine, CheckCircle, AlertTriangle, Trash2, Hash } from 'lucide-react';
+import { Play, Square, ScanLine, AlertTriangle, Trash2, Hash } from 'lucide-react';
 import { useStationLogic } from '../../hooks/useStationLogic';
 import { StationLayout } from '../Layout/StationLayout';
 import { TimerDisplay } from '../TimerDisplay';
@@ -43,7 +43,6 @@ export function AssemblyStation({
   
   const inputRef = useRef<HTMLInputElement>(null);
   
-  const [processedCount, setProcessedCount] = useState(0);
   const [isAssembling, setIsAssembling] = useState(false);
   const [currentSerialNumber, setCurrentSerialNumber] = useState<string | null>(null);
   
@@ -104,7 +103,6 @@ export function AssemblyStation({
 
   // Reset
   useEffect(() => {
-    setProcessedCount(0);
     setSessionProducedCount(0);
     setTotalProducedCount(0);
     setCurrentRate(0);
@@ -215,7 +213,6 @@ export function AssemblyStation({
       });
 
       setIsAssembling(false);
-      setProcessedCount(prev => prev + 1);
       setScannedItems([]);
       setCurrentSerialNumber(null);
       logic.stopTimer();

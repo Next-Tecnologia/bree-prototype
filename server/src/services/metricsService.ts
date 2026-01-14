@@ -28,6 +28,7 @@ interface MetricsFilters {
  */
 interface DashboardMetrics {
   totalProduction: number;
+  capacitorsAssembled: number; // ✅ NOVO: Capacitores montados (Solda Tampa)
   wipCount: number;
   totalDefects: number;
   averageOEE: number;
@@ -104,6 +105,24 @@ export async function getDashboardMetrics(filters: MetricsFilters = {}): Promise
   
   const totalProduction = productionData?.reduce((sum, log: any) => sum + (log.quantity || 0), 0) || 0;
 
+  // ✅ NOVO: Capacitores Montados (Saída da Solda Tampa)
+  let capacitorsQuery = supabase
+    .from('production_logs')
+    .select('quantity', { count: 'exact' })
+    .eq('station_id', 'solda-tampa') // ✅ Apenas saída da solda tampa
+    .eq('action', 'FINISH');
+  
+  if (startDate) capacitorsQuery = capacitorsQuery.gte('created_at', startDate);
+  if (endDate) capacitorsQuery = capacitorsQuery.lte('created_at', endDate);
+  
+  const { data: capacitorsData, error: capacitorsError } = await capacitorsQuery;
+  
+  if (capacitorsError) {
+    throw new Error(`Erro ao buscar capacitores montados: ${capacitorsError.message}`);
+  }
+  
+  const capacitorsAssembled = capacitorsData?.reduce((sum, log: any) => sum + (log.quantity || 0), 0) || 0;
+
   // Calcular WIP Ajustado
   const wipCount = await calculateAdjustedWIP(filters);
   
@@ -158,6 +177,7 @@ export async function getDashboardMetrics(filters: MetricsFilters = {}): Promise
   
   return {
     totalProduction,
+    capacitorsAssembled, // ✅ NOVO
     wipCount,
     totalDefects: totalDefects || 0,
     averageOEE: oeeMetrics.oee,
@@ -237,9 +257,13 @@ async function calculateAdjustedWIP(filters: MetricsFilters = {}): Promise<numbe
 export async function calculateOEE(filters: MetricsFilters = {}): Promise<OEEMetrics> {
   const { startDate, endDate, stationId } = filters;
   
-  // Definir período padrão (últimas 24 horas)
+  // Definir período padrão (início do dia atual)
   const end = endDate ? new Date(endDate) : new Date();
-  const start = startDate ? new Date(startDate) : new Date(end.getTime() - 24 * 60 * 60 * 1000);
+  const start = startDate ? new Date(startDate) : (() => {
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
+    return startOfDay;
+  })();
   
   const plannedTime = (end.getTime() - start.getTime()) / (1000 * 60); // em minutos
   
@@ -299,9 +323,65 @@ export async function calculateOEE(filters: MetricsFilters = {}): Promise<OEEMet
   
   const actualProduction = productionData.reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
   
-  // Buscar meta de produção (assumindo 60 unidades/hora como padrão)
-  const targetProductionRate = 60; // unidades por hora
-  const targetProduction = (plannedTime / 60) * targetProductionRate;
+  // ✅ NOVO: Buscar meta de produção dinâmica baseada em OPs ativas e tempos de processo
+  let targetProduction = 0;
+  
+  // Buscar OPs com status in-progress
+  const { data: activeOPs, error: opsError } = await supabase
+    .from('production_orders')
+    .select(`
+      quantity_pieces,
+      projects!inner (
+        station_times
+      )
+    `)
+    .eq('status', 'in-progress');
+  
+  if (!opsError && activeOPs && activeOPs.length > 0) {
+    console.log('📋 [OEE DEBUG] OPs ativas encontradas:', activeOPs.length);
+    
+    // Para cada OP, calcular meta baseada em tempos de processo
+    activeOPs.forEach((op: any) => {
+      const stationTimes = op.projects?.station_times;
+      
+      if (stationTimes && Array.isArray(stationTimes)) {
+        // Se foi especificada uma estação, buscar apenas o tempo dela
+        let relevantTime = null;
+        
+        if (stationId) {
+          const stationConfig = stationTimes.find((st: any) => st.station_id === stationId || st.stationId === stationId);
+          relevantTime = stationConfig?.time_per_unit || stationConfig?.timePerUnit;
+        } else {
+          // Se não especificou estação, usar média de tempos (ou o gargalo)
+          const times = stationTimes
+            .filter((st: any) => (st.time_per_unit || st.timePerUnit) && (st.time_per_unit || st.timePerUnit) > 0)
+            .map((st: any) => st.time_per_unit || st.timePerUnit);
+          
+          if (times.length > 0) {
+            // Usar o maior tempo (gargalo) como referência
+            relevantTime = Math.max(...times);
+          }
+        }
+        
+        if (relevantTime && relevantTime > 0) {
+          // Calcular unidades por hora: 60 minutos / tempo_por_unidade
+          const unitsPerHour = 60 / relevantTime;
+          // Calcular meta para o período: (tempo_planejado_em_horas) * unidades_por_hora
+          const targetForThisOP = (plannedTime / 60) * unitsPerHour;
+          targetProduction += targetForThisOP;
+          
+          console.log(`  OP: ${op.quantity_pieces} peças, tempo/unidade: ${relevantTime}min, meta: ${targetForThisOP.toFixed(2)}`);
+        }
+      }
+    });
+  }
+  
+  // Se não conseguiu calcular meta dinâmica, usar meta padrão (fallback)
+  if (targetProduction === 0) {
+    console.log('⚠️ [OEE DEBUG] Sem station_times configurados, usando meta padrão de 60 un/h');
+    const targetProductionRate = 60; // unidades por hora (fallback)
+    targetProduction = (plannedTime / 60) * targetProductionRate;
+  }
   
   const performance = targetProduction > 0 ? (actualProduction / targetProduction) * 100 : 100; // Se não há meta, performance é 100%
   
@@ -309,8 +389,9 @@ export async function calculateOEE(filters: MetricsFilters = {}): Promise<OEEMet
     totalLogs: productionDataRaw?.length || 0, 
     nucleusLogs: productionData.length, 
     actualProduction, 
-    targetProduction, 
-    performance 
+    targetProduction: Math.round(targetProduction), 
+    performance,
+    usedDynamicTarget: targetProduction > 0 && activeOPs && activeOPs.length > 0
   });
   
   // 3. QUALIDADE = Unidades Boas / Total de Unidades
@@ -508,15 +589,16 @@ export async function detectBottlenecks(): Promise<Bottleneck[]> {
     
     if (queueError) continue;
     
-    // Calcular itens processados (últimas 24 horas)
-    const yesterday = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+    // Calcular itens processados (início do dia)
+    const startOfDay = new Date();
+    startOfDay.setHours(0, 0, 0, 0);
     
-    const { count: itemsProcessed, error: completedError } = await supabase
+    const { count: itemsProcessed, error: completedError} = await supabase
       .from('production_logs')
       .select('*', { count: 'exact' })
       .eq('station_id', station.id)
       .eq('action', 'FINISH')
-      .gte('created_at', yesterday);
+      .gte('created_at', startOfDay.toISOString());
     
     if (completedError) continue;
     

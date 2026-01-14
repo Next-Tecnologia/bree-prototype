@@ -8,7 +8,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
-import { ProductionOrder, APIProductionOrder, CreateProductionOrderDTO } from '../types/index.js';
+import { APIProductionOrder, CreateProductionOrderDTO } from '../types/index.js';
 
 /**
  * Transforma snake_case para camelCase
@@ -19,6 +19,7 @@ function transformOrder(order: any): APIProductionOrder {
     projectId: order.project_id,
     orderNumber: order.order_number,
     quantityPieces: order.quantity_pieces,
+    producedQuantity: 0,
     status: order.status,
     startDate: order.start_date,
     dueDate: order.due_date,
@@ -69,7 +70,7 @@ export async function createOrder(data: CreateProductionOrderDTO): Promise<APIPr
     .insert({
       project_id: data.projectId,
       order_number: orderNumber,
-      quantity_pieces: data.quantity,
+      quantity_pieces: data.quantityPieces,
       status: 'planned',
       due_date: data.dueDate,
       priority: data.priority || 'medium',
