@@ -1,15 +1,23 @@
-import React from 'react';
 import { Station } from '../types';
 import { Clock, Package, AlertTriangle, Play, Pause, Square } from 'lucide-react';
 
 interface StationCardProps {
   station: Station;
   onClick: () => void;
+  projectProgress?: {
+    completed: number;
+    total: number;
+    percentage: number;
+    projectName?: string; // Nome do projeto (ex: "55297-02")
+  };
+  isTrackedStation?: boolean;
 }
 
 export function StationCard({
   station,
-  onClick
+  onClick,
+  projectProgress,
+  isTrackedStation = false
 }: StationCardProps) {
   
   // Status Logic
@@ -28,7 +36,11 @@ export function StationCard({
   return (
     <button 
       onClick={onClick} 
-      className="relative flex flex-col w-full text-left bg-[#1e1e1e] rounded-2xl border border-[#333] hover:border-[#555] transition-all group overflow-hidden h-full shadow-sm hover:shadow-md"
+      className={`relative flex flex-col w-full text-left bg-[#1e1e1e] rounded-2xl transition-all group overflow-hidden h-full shadow-sm hover:shadow-md ${
+        isTrackedStation 
+          ? 'border-4 border-[#0066ff] shadow-[0_0_30px_rgba(0,102,255,0.5)] animate-pulse-border' 
+          : 'border border-[#333] hover:border-[#555]'
+      }`}
     >
       <div className="p-5 flex-1 flex flex-col w-full">
         {/* Header */}
@@ -100,8 +112,17 @@ export function StationCard({
           </div>
         </div>
         
+        {/* Project Progress - Shown when project is filtered */}
+        {projectProgress && projectProgress.total > 0 && (
+          <div className="mt-3 pt-3 border-t border-[#333] flex justify-end">
+            <span className="text-[#00ff88] font-bold text-sm font-mono">
+              {projectProgress.completed}/{projectProgress.total} ({projectProgress.percentage}%)
+            </span>
+          </div>
+        )}
+        
         {/* Queue Info - Subtle */}
-        <div className="mt-3 flex items-center gap-2 text-xs w-full">
+        <div className={`${projectProgress ? 'mt-2' : 'mt-3'} flex items-center gap-2 text-xs w-full`}>
           <div className={`h-1.5 w-1.5 rounded-full ${station.queueCount && station.queueCount > 0 ? 'bg-[#ffd700]' : 'bg-[#333]'}`}></div>
           <span className="text-[#888]">Fila: <span className="text-white font-bold">{station.queueCount || 0}</span></span>
         </div>

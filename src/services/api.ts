@@ -135,6 +135,18 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       }),
+
+    /**
+     * Busca progresso do projeto em cada estação
+     */
+    getStationProgress: (id: string) => 
+      fetchAPI(`${API_URL}/api/projects/${id}/station-progress`),
+
+    /**
+     * Busca métricas resumidas do projeto para o dashboard
+     */
+    getSummaryMetrics: (id: string) => 
+      fetchAPI(`${API_URL}/api/projects/${id}/summary-metrics`),
   },
 
   /**
@@ -767,6 +779,18 @@ export const api = {
         method: 'PATCH',
         body: JSON.stringify({ status }),
       }),
+  },
+
+  /**
+   * MÓDULO: WORK ITEMS
+   * Rastreamento de itens de produção
+   */
+  workItems: {
+    /**
+     * Rastreia um work item pelo código
+     */
+    track: (itemCode: string) => 
+      fetchAPI(`${API_URL}/api/work-items/track/${encodeURIComponent(itemCode)}`),
   },
 };
 

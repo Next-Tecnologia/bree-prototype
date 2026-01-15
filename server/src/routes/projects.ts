@@ -121,6 +121,63 @@ router.get('/:id/progress', async (req: Request, res: Response) => {
 });
 
 /**
+ * GET /api/projects/:id/station-progress
+ * Retorna o progresso do projeto em cada estação
+ */
+router.get('/:id/station-progress', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!id) {
+      res.status(400).json({ success: false, error: 'ID é obrigatório' });
+      return;
+    }
+    
+    const { getProjectStationProgress } = await import('../services/projectMetricsService.js');
+    const progress = await getProjectStationProgress(id);
+    
+    res.json({
+      success: true,
+      data: progress
+    });
+  } catch (error: any) {
+    console.error('Erro ao buscar progresso por estação:', error);
+    res.status(500).json({
+      success: false,
+      error: error.message || 'Erro ao buscar progresso por estação'
+    });
+  }
+});
+
+/**
+ * GET /api/projects/:id/summary-metrics
+ * Retorna as métricas principais do projeto para o dashboard
+ */
+router.get('/:id/summary-metrics', async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    if (!id) {
+      res.status(400).json({ success: false, error: 'ID é obrigatório' });
+      return;
+    }
+    
+    const { getProjectSummaryMetrics } = await import('../services/projectMetricsService.js');
+    const metrics = await getProjectSummaryMetrics(id);
+    
+    res.json({
+      success: true,
+      data: metrics
+    });
+  } catch (error: any) {
+    console.error('Erro ao buscar métricas do projeto:', error);
+    const statusCode = error.message.includes('não encontrado') ? 404 : 500;
+    res.status(statusCode).json({
+      success: false,
+      error: error.message || 'Erro ao buscar métricas do projeto'
+    });
+  }
+});
+
+/**
  * POST /api/projects
  * Cria um novo projeto
  */

@@ -572,3 +572,56 @@ export interface APIProductionOrder {
     customerName: string;
   };
 }
+
+// ============================================
+// PROJECT METRICS - NOVOS TIPOS PARA DASHBOARD
+// ============================================
+
+/**
+ * Progresso de um projeto em uma estação específica
+ */
+export interface StationProgress {
+  stationId: string;
+  stationName: string;
+  totalItems: number;
+  completedItems: number;
+  inProgressItems: number;
+  completionPercentage: number;
+}
+
+/**
+ * Resumo das métricas principais de um projeto
+ */
+export interface ProjectSummaryMetrics {
+  projectId: string;
+  piNumber: string;
+  item: string;
+  coilsPercentage: number;
+  assembledPercentage: number;
+  impregnatedPercentage: number;
+  readyPercentage: number;
+  estimatedDeliveryDate: string | null;
+  daysRemaining: number | null;
+  productionRate: number;
+}
+
+/**
+ * Localização e informações de um work item (para rastreio)
+ */
+export interface WorkItemLocation {
+  itemCode: string;
+  currentStation: {
+    id: string;
+    name: string;
+  };
+  status: WorkItemStatus;
+  project: {
+    id: string;
+    piNumber: string;
+    item: string;
+    customerName: string;
+  };
+  completedStations: string[];
+  createdAt: string;
+  updatedAt: string;
+}

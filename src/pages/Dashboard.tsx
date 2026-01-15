@@ -3,9 +3,11 @@ import { StationCard } from '../components/StationCard';
 import { ProductionMetrics } from '../components/ProductionMetrics';
 import { ProductionTrendChart } from '../components/ProductionTrendChart';
 import { AlertsPanel } from '../components/AlertsPanel';
-import { MOCK_PROJECTS } from '../data/stations';
-import { Filter, X, Calendar, Search, SlidersHorizontal, AlertOctagon, RefreshCw, Plus } from 'lucide-react';
+import { ProjectSummaryPanel } from '../components/ProjectSummaryPanel';
+import { WorkItemTracker } from '../components/WorkItemTracker';
+import { Filter, X, Calendar, Search, SlidersHorizontal, AlertOctagon, RefreshCw } from 'lucide-react';
 import { api } from '../services/api';
+import type { StationProgress, WorkItemLocation } from '../types';
 
 interface DashboardProps {
   onStationClick: (stationId: string) => void;
@@ -23,6 +25,7 @@ export function Dashboard({
   const [alerts, setAlerts] = useState<any[]>([]);
   const [metrics, setMetrics] = useState<any>(null);
   const [trend, setTrend] = useState<any[]>([]);
+  const [projects, setProjects] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -31,8 +34,14 @@ export function Dashboard({
   // Estados de filtros
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
-  const [piItemFilter, setPiItemFilter] = useState<string>('all');
   const [viewMode, setViewMode] = useState<'grid' | 'bottlenecks'>('grid');
+
+  // Estados para rastreio e progresso
+  const [trackingCode, setTrackingCode] = useState('');
+  const [trackedItem, setTrackedItem] = useState<WorkItemLocation | null>(null);
+  const [trackedProject, setTrackedProject] = useState<any>(null);
+  const [trackingError, setTrackingError] = useState<string | null>(null);
+  const [stationProgress, setStationProgress] = useState<StationProgress[]>([]);
 
   // Função para buscar dados do backend
   const fetchDashboardData = async (isManualRefresh = false, isBackground = false) => {
@@ -45,15 +54,17 @@ export function Dashboard({
       setError(null);
 
       // Buscar dados em paralelo
-      const [stationsData, alertsData, metricsData, trendData] = await Promise.all([
+      const [stationsData, alertsData, metricsData, trendData, projectsData] = await Promise.all([
         api.stations.getAll(),
         api.alerts.getActive(),
         api.metrics.getDashboard(),
-        api.metrics.getTrend('day')
+        api.metrics.getTrend('day'),
+        api.projects.getAll()
       ]);
 
       setMetrics(metricsData);
       setTrend(trendData);
+      setProjects(projectsData);
 
       // Transformar dados do backend (snake_case) para frontend (camelCase)
       const transformedStations = stationsData.map((s: any) => ({
@@ -92,28 +103,93 @@ export function Dashboard({
     return () => clearInterval(interval);
   }, []);
 
+  // Função para rastrear item ou projeto
+  const handleTrackItem = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!trackingCode.trim()) return;
+
+    const code = trackingCode.trim();
+    
+    try {
+      setTrackingError(null);
+      
+      // Detectar tipo: se tem "/" é capacitor, senão é projeto
+      const isCapacitor = code.includes('/');
+      
+      if (isCapacitor) {
+        // Rastrear capacitor
+        const location = await api.workItems.track(code);
+        setTrackedItem(location);
+        setTrackedProject(null);
+      } else {
+        // Verificar se projetos já foram carregados
+        if (projects.length === 0) {
+          throw new Error('Aguarde, carregando projetos...');
+        }
+
+        // Debug: log para ver os projetos
+        console.log('Projetos carregados:', projects.length);
+        console.log('Buscando por:', code);
+        console.log('Estrutura do primeiro projeto:', projects[0]);
+        
+        // Buscar projeto pelo código (formato: 55297-02) nos projetos reais
+        // Tentar ambos os formatos: camelCase e snake_case
+        const project = projects.find((p: any) => {
+          const projectCode = `${p.piNumber || p.pi_number}-${p.item}`;
+          console.log('Comparando:', projectCode, '===', code);
+          return projectCode === code;
+        });
+        
+        if (!project) {
+          throw new Error('Projeto não encontrado. Verifique o código (ex: 55297-02)');
+        }
+        
+        // Buscar progresso do projeto
+        if (project.id) {
+          const progress = await api.projects.getStationProgress(project.id);
+          setStationProgress(progress);
+          setTrackedProject({
+            id: project.id,
+            piNumber: project.pi_number,
+            item: project.item
+          });
+          setTrackedItem(null);
+        }
+      }
+    } catch (err: any) {
+      console.error('Erro ao rastrear:', err);
+      setTrackingError(err.message || 'Não encontrado');
+      setTrackedItem(null);
+      setTrackedProject(null);
+    }
+  };
+
+  // Função para limpar rastreio
+  const handleClearTracking = () => {
+    setTrackedItem(null);
+    setTrackedProject(null);
+    setTrackingCode('');
+    setTrackingError(null);
+  };
+
   const filteredStations = stations.filter((station: any) => {
     const matchesStatus = statusFilter === 'all' || station.status === statusFilter;
     const matchesSearch = searchTerm === '' || station.name.toLowerCase().includes(searchTerm.toLowerCase());
-    const matchesPiItem = piItemFilter === 'all' || (station.currentProduct && station.currentProduct.includes(piItemFilter));
     
     // Bottleneck view filter
     if (viewMode === 'bottlenecks') {
-      return (matchesStatus && matchesSearch && matchesPiItem) && station.bottleneck;
+      return (matchesStatus && matchesSearch) && station.bottleneck;
     }
     
-    return matchesStatus && matchesSearch && matchesPiItem;
+    return matchesStatus && matchesSearch;
   });
 
-  const activeFiltersCount = (statusFilter !== 'all' ? 1 : 0) + (searchTerm !== '' ? 1 : 0) + (piItemFilter !== 'all' ? 1 : 0);
+  const activeFiltersCount = (statusFilter !== 'all' ? 1 : 0) + (searchTerm !== '' ? 1 : 0);
   
   const clearFilters = () => {
     setStatusFilter('all');
     setSearchTerm('');
-    setPiItemFilter('all');
   };
-
-  const piItems = Array.from(new Set(MOCK_PROJECTS.map(p => `${p.piNumber}-${p.item}`)));
 
   return (
     <div className="min-h-screen bg-[#121212] p-6 font-sans text-gray-100">
@@ -217,8 +293,51 @@ export function Dashboard({
           </>
         )}
 
+        {/* Work Item Tracker Panel */}
+        {trackedItem && (
+          <WorkItemTracker
+            itemCode={trackingCode}
+            location={trackedItem}
+            onClose={handleClearTracking}
+          />
+        )}
+
+        {/* Tracked Project Panel - Mostrado quando buscar por projeto */}
+        {trackedProject && (
+          <ProjectSummaryPanel
+            projectId={trackedProject.id!}
+            piNumber={trackedProject.piNumber}
+            item={trackedProject.item}
+          />
+        )}
+
         {/* Controls & Filters Bar */}
         <section className="bg-[#1e1e1e] p-4 rounded-xl border border-[#333] flex flex-col xl:flex-row gap-4 justify-between items-start xl:items-center shadow-lg">
+          
+          {/* Tracking Input - NEW */}
+          <form onSubmit={handleTrackItem} className="w-full xl:w-auto">
+            <div className="relative group w-full md:w-[640px]">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#666] group-focus-within:text-[#0066ff] transition-colors" />
+              <input
+                type="text"
+                value={trackingCode}
+                onChange={e => setTrackingCode(e.target.value)}
+                placeholder="Rastrear projeto ou capacitor (ex: 55297-02 ou 12345-01/0001)"
+                className={`w-full bg-[#121212] text-white pl-10 pr-20 py-2.5 rounded-lg border ${
+                  trackingError ? 'border-[#ff4444]' : 'border-[#0066ff]/30'
+                } focus:border-[#0066ff] focus:outline-none transition-all placeholder-gray-600 font-mono text-sm`}
+              />
+              <button
+                type="submit"
+                className="absolute right-2 top-1/2 -translate-y-1/2 bg-[#0066ff] hover:bg-[#0055dd] text-white px-3 py-1 rounded text-xs font-bold transition-all"
+              >
+                🔍 Buscar
+              </button>
+            </div>
+            {trackingError && (
+              <p className="text-[#ff4444] text-xs mt-1 ml-1">{trackingError}</p>
+            )}
+          </form>
           
           {/* Search & Basic Filters */}
           <div className="flex-1 flex flex-col md:flex-row gap-4 w-full xl:w-auto">
@@ -233,29 +352,16 @@ export function Dashboard({
                 />
              </div>
 
-             <div className="flex gap-2 w-full md:w-auto overflow-x-auto">
-               <select 
-                 value={statusFilter} 
-                 onChange={e => setStatusFilter(e.target.value)} 
-                 className="bg-[#121212] text-white px-4 py-2.5 rounded-lg border border-[#333] focus:border-[#00ff88] focus:outline-none cursor-pointer hover:border-[#555] min-w-[140px]"
-               >
-                 <option value="all">Todos Status</option>
-                 <option value="active">Em Operação</option>
-                 <option value="waiting">Aguardando</option>
-                 <option value="idle">Parado</option>
-               </select>
-
-               <select 
-                 value={piItemFilter} 
-                 onChange={e => setPiItemFilter(e.target.value)} 
-                 className="bg-[#121212] text-white px-4 py-2.5 rounded-lg border border-[#333] focus:border-[#00ff88] focus:outline-none cursor-pointer hover:border-[#555] font-mono min-w-[160px]"
-               >
-                 <option value="all">Todos Projetos</option>
-                 {piItems.map(piItem => (
-                   <option key={piItem} value={piItem}>{piItem}</option>
-                 ))}
-               </select>
-             </div>
+             <select 
+               value={statusFilter} 
+               onChange={e => setStatusFilter(e.target.value)} 
+               className="bg-[#121212] text-white px-4 py-2.5 rounded-lg border border-[#333] focus:border-[#00ff88] focus:outline-none cursor-pointer hover:border-[#555] min-w-[140px]"
+             >
+               <option value="all">Todos Status</option>
+               <option value="active">Em Operação</option>
+               <option value="waiting">Aguardando</option>
+               <option value="idle">Parado</option>
+             </select>
           </div>
 
           {/* View Toggles */}
@@ -331,14 +437,35 @@ export function Dashboard({
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-3 gap-6">
-                {filteredStations.map(station => (
-                  <div key={station.id} className="h-[280px]">
-                    <StationCard 
-                      station={station} 
-                      onClick={() => onStationClick(station.id)} 
-                    />
-                  </div>
-                ))}
+                {filteredStations.map(station => {
+                  // Encontrar progresso desta estação para o projeto filtrado
+                  const stationProgressData = stationProgress.find(
+                    sp => sp.stationId === station.id
+                  );
+
+                  const projectProgressForCard = stationProgressData
+                    ? {
+                        completed: stationProgressData.completedItems,
+                        total: stationProgressData.totalItems,
+                        percentage: stationProgressData.completionPercentage,
+                        projectName: trackedProject ? `${trackedProject.piNumber}-${trackedProject.item}` : undefined
+                      }
+                    : undefined;
+
+                  // Verificar se é a estação do item rastreado
+                  const isTrackedStation = trackedItem?.currentStation.id === station.id;
+
+                  return (
+                    <div key={station.id} className="h-[280px]">
+                      <StationCard
+                        station={station}
+                        onClick={() => onStationClick(station.id)}
+                        projectProgress={projectProgressForCard}
+                        isTrackedStation={isTrackedStation}
+                      />
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
