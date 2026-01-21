@@ -8,11 +8,17 @@ import {
   ChevronDown,
   ChevronUp,
   Package,
-  AlertTriangle
+  Grid3X3,
+  BarChart3,
+  RefreshCw,
+  Loader2,
+  ChevronLeft,
+  ChevronRight
 } from 'lucide-react';
 import { api } from '../services/api';
-import { Project, ProductionOrder, GanttScheduleResponse, StationSchedule, StationTime } from '../types';
+import { Project, ProductionOrder, StationTime } from '../types';
 import { useNavigate } from 'react-router-dom';
+import { OccupationGrid } from '../components/OccupationGrid';
 
 interface ProductionPlanningProps {
   onBack?: () => void;
@@ -36,12 +42,12 @@ const DEFAULT_STATIONS = [
   { id: 'embalagem', name: 'Embalagem', color: 'bg-cyan-500' }
 ];
 
-const BATCH_STATIONS = ['autoclave', 'maquina-impregnacao', 'estufa', 'laboratorio', 'pintura'];
-
 export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
   const navigate = useNavigate();
+  const ganttContainerRef = React.useRef<HTMLDivElement>(null);
   const [projects, setProjects] = useState<Project[]>([]);
   const [orders, setOrders] = useState<ProductionOrder[]>([]);
+  const [schedules, setSchedules] = useState<any[]>([]);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [expandedProjectId, setExpandedProjectId] = useState<string | null>(null);
   const [projectOrders, setProjectOrders] = useState<Record<string, ProductionOrder[]>>({});
@@ -50,6 +56,32 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
   // Form Create Order
   const [newOrderQuantity, setNewOrderQuantity] = useState('');
   const [newOrderDate, setNewOrderDate] = useState('');
+  
+  // Tab ativa: 'occupation' | 'gantt'
+  const [activeTab, setActiveTab] = useState<'occupation' | 'gantt'>('occupation');
+  
+  // OP selecionada para Gantt
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  
+  // Loading para agendar OPs
+  const [isScheduling, setIsScheduling] = useState(false);
+  const [isRescheduling, setIsRescheduling] = useState(false);
+  
+  // Mês atual do calendário
+  const [currentMonth, setCurrentMonth] = useState(() => {
+    const today = new Date();
+    today.setDate(1);
+    today.setHours(0,0,0,0);
+    return today;
+  });
+
+  // Drag and Drop State
+  const [draggingOrder, setDraggingOrder] = useState<{
+    orderId: string;
+    startX: number;
+    currentX: number;
+    initialDate: Date;
+  } | null>(null);
 
   // Carregar dados
   useEffect(() => {
@@ -58,13 +90,15 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
 
   const loadData = async () => {
     try {
-      const [projectsData, ordersData] = await Promise.all([
+      const [projectsData, ordersData, schedulesData] = await Promise.all([
         api.projects.getAll(),
-        api.productionOrders.getAll()
+        api.productionOrders.getAll(),
+        api.advancedScheduling.getAllSchedules()
       ]);
       // Filtrar projetos planejados ou em progresso
       setProjects(projectsData.filter((p: Project) => p.status === 'planned' || p.status === 'in-progress'));
       setOrders(ordersData);
+      setSchedules(schedulesData);
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
     }
@@ -119,124 +153,201 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
     }
   };
 
-  // Cálculo do Cronograma (Fluxo Contínuo)
-  const scheduledOrders = useMemo(() => {
+  // Mapear dados do DB para o Gantt
+  const mappedSchedules = useMemo(() => {
+    // Agrupar schedules por OP
+    const orderGroups: Record<string, any[]> = {};
+    
+    schedules.forEach(schedule => {
+      if (!orderGroups[schedule.productionOrderId]) {
+        orderGroups[schedule.productionOrderId] = [];
+      }
+      orderGroups[schedule.productionOrderId].push(schedule);
+    });
+    
     return orders.map(order => {
-      // Encontrar projeto correspondente para tempos
+      const dbSchedules = orderGroups[order.id!] || [];
       const project = projects.find(p => p.id === order.projectId) || 
-                      // Se não achou na lista filtrada, tenta achar nos dados da ordem se tiver populado
                       (order.project ? { ...order.project, id: order.projectId } as any : null);
       
-      const stationTimes = project?.stationTimes || [];
-      const quantity = order.quantityPieces;
+      // Se tem schedules no DB, usar. Se não, marcar como não agendado.
+      const hasSchedules = dbSchedules.length > 0;
       
-      const scheduleItems: any[] = [];
-      let previousStationEnd = new Date(order.startDate || order.createdAt).getTime(); // Início da OP
-      
-      // Se a OP ainda não iniciou, simular início HOJE ou Data Planejada
-      if (order.status === 'planned') {
-        previousStationEnd = new Date().getTime(); 
-      }
-
-      // Ordenar estações (assumindo ordem do array DEFAULT_STATIONS)
-      DEFAULT_STATIONS.forEach((defStation, index) => {
-        const stationTime = stationTimes.find((st: StationTime) => st.stationId === defStation.id);
-        const timePerUnit = stationTime?.timePerUnit || 10; // Fallback 10 min
-        const setupTime = stationTime?.setupTime || 0;
-        const isBatchStation = BATCH_STATIONS.includes(defStation.id);
-        
-        let startTime;
-        let totalDurationMs;
-
-        // Cálculo da Duração Total
-        let totalDurationMinutes = 0;
-        if (isBatchStation) {
-            totalDurationMinutes = setupTime + timePerUnit; // Tempo Fixo (Lote)
-        } else {
-            totalDurationMinutes = setupTime + (quantity * timePerUnit); // Tempo Unitário * Qtd
-        }
-        totalDurationMs = totalDurationMinutes * 60 * 1000;
-
-        // Lógica de Agendamento (Pipeline vs Sequencial)
-        if (index === 0) {
-            // Primeira estação: Começa no Início do Projeto
-            startTime = previousStationEnd;
-        } else {
-            const prevStation = DEFAULT_STATIONS[index - 1];
-            const prevIsBatch = BATCH_STATIONS.includes(prevStation.id);
-            const prevItem = scheduleItems[index - 1];
-            
-            // Determinar Relação de Consumo (Ratio)
-            let ratio = 1;
-            if (defStation.id === 'montagem-nucleo') {
-                 // N Bobinas -> 1 Núcleo
-                 ratio = project?.specifications?.coilsPerCapacitor || 6;
-            }
-
-            if (isBatchStation || prevIsBatch) {
-                // Transição envolvendo Lote: Sequencial (Espera terminar o anterior)
-                // Se atual é lote: espera acumular. Se anterior era lote: libera tudo de uma vez.
-                startTime = prevItem.end;
-            } else {
-                // Transição Unitário -> Unitário: Pipeline (Sobreposição)
-                const prevStationTimeObj = stationTimes.find((st: StationTime) => st.stationId === prevStation.id);
-                const prevCycleTime = prevStationTimeObj?.timePerUnit || 10;
-                
-                // 1. Constraint de Início (Head): Esperar a primeira peça chegar
-                const lagMinutes = prevCycleTime * ratio;
-                const lagMs = lagMinutes * 60 * 1000;
-                const startByHead = prevItem.start + lagMs;
-
-                // 2. Constraint de Fim (Tail): Não terminar antes da última peça chegar (evitar starvation)
-                // Se o processo atual for mais rápido que o anterior, ele deve começar mais tarde para terminar junto/depois.
-                // Fim Atual >= Fim Anterior + Tempo Ciclo Atual (aproximado)
-                // Início Atual + Duração >= Fim Anterior
-                const startByTail = prevItem.end - totalDurationMs + (timePerUnit * 60 * 1000);
-
-                // O início efetivo deve respeitar ambas as restrições
-                startTime = Math.max(startByHead, startByTail);
-            }
-        }
-        
-        const endTime = startTime + totalDurationMs;
-
-        scheduleItems.push({
-          stationId: defStation.id,
-          stationName: defStation.name,
-          color: defStation.color,
-          start: startTime,
-          end: endTime,
-          durationMinutes: totalDurationMinutes
-        });
+      // Agrupar por estação para criar barras contínuas
+      const stationGroups: Record<string, any[]> = {};
+      dbSchedules.forEach(sch => {
+         if (!stationGroups[sch.stationId]) stationGroups[sch.stationId] = [];
+         stationGroups[sch.stationId].push(sch);
       });
+
+      const scheduleItems = Object.entries(stationGroups).map(([stationId, group]) => {
+        const station = DEFAULT_STATIONS.find(s => s.id === stationId);
+        
+        // Calcular início e fim agregados
+        const starts = group.map((s: any) => new Date(s.plannedStart).getTime());
+        const ends = group.map((s: any) => new Date(s.plannedEnd).getTime());
+        const minStart = Math.min(...starts);
+        const maxEnd = Math.max(...ends);
+        
+        // Soma de duração (apenas informativo)
+        const totalDuration = group.reduce((sum: number, s: any) => sum + (s.plannedDurationMinutes || 0), 0);
+
+        return {
+          stationId,
+          stationName: station?.name || stationId,
+          color: station?.color || 'bg-gray-500',
+          start: minStart,
+          end: maxEnd,
+          durationMinutes: totalDuration
+        };
+      });
+
+      // Ordenar items por start
+      scheduleItems.sort((a, b) => a.start - b.start);
 
       return {
         ...order,
         projectName: project?.model || 'Desconhecido',
         schedule: scheduleItems,
-        start: scheduleItems[0].start,
-        end: scheduleItems[scheduleItems.length - 1].end
+        isScheduled: hasSchedules,
+        start: hasSchedules ? scheduleItems[0].start : null,
+        end: hasSchedules ? scheduleItems[scheduleItems.length - 1].end : null
       };
     });
-  }, [orders, projects]);
+  }, [orders, projects, schedules]);
 
-  // Gerar dias para o cabeçalho do Gantt (Próximos 30 dias)
+  // Gerar dias para o Mês Atual
   const calendarDays = useMemo(() => {
     const days = [];
-    const today = new Date();
-    today.setHours(0,0,0,0);
-    for (let i = 0; i < 30; i++) {
-      const d = new Date(today);
-      d.setDate(d.getDate() + i);
-      days.push(d);
+    const date = new Date(currentMonth);
+    const month = date.getMonth();
+    
+    // Iterar enquanto estiver no mesmo mês
+    while (date.getMonth() === month) {
+      days.push(new Date(date));
+      date.setDate(date.getDate() + 1);
     }
     return days;
-  }, []);
+  }, [currentMonth]);
 
   const handleBack = () => {
     if (onBack) onBack();
     else navigate('/');
   };
+
+  // Agendar todas as OPs não agendadas
+  const handleScheduleAllOPs = async () => {
+    setIsScheduling(true);
+    try {
+      const result = await api.advancedScheduling.scheduleAllUnscheduled();
+      alert(`Agendamento concluído!\n✅ Agendadas: ${result.scheduled}\n❌ Falhas: ${result.failed}\nTotal: ${result.total}`);
+      await loadData();
+    } catch (error) {
+      console.error('Erro ao agendar OPs:', error);
+      alert('Erro ao agendar OPs');
+    } finally {
+      setIsScheduling(false);
+    }
+  };
+
+  // Navegação do Calendário
+  const handleMonthChange = (direction: 'prev' | 'next') => {
+    setCurrentMonth(prev => {
+      const newDate = new Date(prev);
+      newDate.setMonth(newDate.getMonth() + (direction === 'next' ? 1 : -1));
+      return newDate;
+    });
+  };
+
+  // Selecionar OP para ver no Gantt (Toggle)
+  const handleSelectOP = (orderId: string) => {
+    if (selectedOrderId === orderId) {
+      setSelectedOrderId(null); // Desseleciona
+    } else {
+      setSelectedOrderId(orderId);
+      setActiveTab('gantt'); // Muda para tab Gantt
+    }
+  };
+
+  // Forçar visualização no Gantt (vinda do Grid de Ocupação)
+  const handleViewGantt = (orderId: string) => {
+    setSelectedOrderId(orderId);
+    setActiveTab('gantt');
+  };
+
+  // Filtrar OPs para o Gantt (se uma está selecionada, mostra só ela)
+  const filteredScheduledOrders = useMemo(() => {
+    if (!selectedOrderId) return mappedSchedules;
+    return mappedSchedules.filter(o => o.id === selectedOrderId);
+  }, [mappedSchedules, selectedOrderId]);
+
+  // --- Drag and Drop Handlers ---
+  
+  const getDayWidth = () => {
+    if (ganttContainerRef.current && calendarDays.length > 0) {
+      // Largura total do container / dias (descontando bordas se houver)
+      return ganttContainerRef.current.scrollWidth / calendarDays.length;
+    }
+    return 48; // Fallback
+  };
+
+  const handleMouseDown = (e: React.MouseEvent, orderId: string, startDate: number) => {
+    e.preventDefault();
+    setDraggingOrder({
+      orderId,
+      startX: e.clientX,
+      currentX: e.clientX,
+      initialDate: new Date(startDate)
+    });
+  };
+
+  const handleMouseMove = (e: MouseEvent) => {
+    if (draggingOrder) {
+      setDraggingOrder(prev => prev ? { ...prev, currentX: e.clientX } : null);
+    }
+  };
+
+  const handleMouseUp = async () => {
+    if (draggingOrder) {
+      const diffX = draggingOrder.currentX - draggingOrder.startX;
+      const dayWidth = getDayWidth();
+      const daysDiff = Math.round(diffX / dayWidth);
+      
+      // Limpar estado de arrasto imediatamente para soltar o card visualmente
+      setDraggingOrder(null);
+      
+      if (daysDiff !== 0) {
+        setIsRescheduling(true);
+        const newDate = new Date(draggingOrder.initialDate);
+        newDate.setDate(newDate.getDate() + daysDiff);
+        
+        try {
+          await api.advancedScheduling.reschedule({
+            productionOrderId: draggingOrder.orderId,
+            newStartDate: newDate.toISOString()
+          });
+          
+          await loadData(); 
+        } catch (error) {
+          console.error('Erro ao replanejar:', error);
+          alert('Erro ao replanejar a ordem.');
+        } finally {
+          setIsRescheduling(false);
+        }
+      }
+    }
+  };
+
+  useEffect(() => {
+    if (draggingOrder) {
+      window.addEventListener('mousemove', handleMouseMove);
+      window.addEventListener('mouseup', handleMouseUp);
+    }
+    return () => {
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+  }, [draggingOrder]);
 
   return (
     <div className="min-h-screen bg-[#121212] p-6 text-gray-100">
@@ -259,12 +370,22 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
             </div>
           </div>
           
-          <button 
-            onClick={() => { setSelectedProject(null); setShowCreateModal(true); }}
-            className="hidden bg-[#00ff88] text-[#1a1a1a] px-6 py-3 rounded-lg font-bold hover:bg-[#00dd77] transition-colors items-center gap-2"
-          >
-            <Plus className="w-5 h-5" /> Nova Ordem (Avulsa)
-          </button>
+          <div className="flex gap-3">
+            <button 
+              onClick={handleScheduleAllOPs}
+              disabled={isScheduling}
+              className="bg-amber-600 text-white px-5 py-3 rounded-lg font-bold hover:bg-amber-700 transition-colors flex items-center gap-2 disabled:opacity-50"
+            >
+              {isScheduling ? <Loader2 className="w-5 h-5 animate-spin" /> : <RefreshCw className="w-5 h-5" />}
+              {isScheduling ? 'Agendando...' : 'Agendar OPs Existentes'}
+            </button>
+            <button 
+              onClick={() => navigate('/capacity-config')}
+              className="bg-[#2a2a2a] text-white px-6 py-3 rounded-lg font-bold hover:bg-[#333] transition-colors flex items-center gap-2 border border-[#444]"
+            >
+              <Factory className="w-5 h-5" /> Configurar Capacidade
+            </button>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 xl:grid-cols-[350px_1fr] gap-6">
@@ -417,6 +538,22 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
                                             />
                                           </div>
                                         </div>
+
+                                        {/* Botão Ver Gantt */}
+                                        <button
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleSelectOP(op.id!);
+                                          }}
+                                          className={`mt-3 w-full text-[10px] font-bold py-1.5 rounded transition-colors flex items-center justify-center gap-1 ${
+                                            selectedOrderId === op.id
+                                              ? 'bg-blue-500 text-white'
+                                              : 'bg-[#222] text-[#aaa] hover:bg-[#333] hover:text-white'
+                                          }`}
+                                        >
+                                          <BarChart3 className="w-3 h-3" />
+                                          {selectedOrderId === op.id ? 'Selecionado ✓' : 'Ver Gantt'}
+                                        </button>
                                       </div>
                                     );
                                   })}
@@ -446,87 +583,199 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
             </div>
           </div>
 
-          {/* Coluna Direita: Gantt Chart */}
-          <div className="bg-[#1e1e1e] rounded-xl border border-[#333] overflow-hidden flex flex-col h-[calc(100vh-200px)]">
-            <div className="p-4 border-b border-[#333] bg-[#222] flex justify-between items-center">
-              <div>
-                <h2 className="font-bold text-white flex items-center gap-2">
-                  <Calendar className="w-5 h-5 text-[#00ff88]" />
-                  Cronograma Diário (Gantt)
-                </h2>
-                <p className="text-xs text-[#666]">Visualização de ocupação por estação</p>
-              </div>
-              <div className="flex gap-2">
-                <div className="flex items-center gap-2 text-xs">
-                  <div className="w-3 h-3 rounded-full bg-[#00ff88]"></div> Planejado
-                  <div className="w-3 h-3 rounded-full bg-blue-500"></div> Em Produção
-                </div>
-              </div>
+          {/* Coluna Direita: Tabs de Visualização */}
+          <div className="flex flex-col h-[calc(100vh-200px)]">
+            {/* Tabs */}
+            <div className="flex gap-2 mb-4">
+              <button
+                onClick={() => setActiveTab('occupation')}
+                className={`flex items-center gap-2 px-4 py-2.5 rounded-lg font-medium transition-colors ${
+                  activeTab === 'occupation'
+                    ? 'bg-[#00ff88] text-[#1a1a1a]'
+                    : 'bg-[#2a2a2a] text-white hover:bg-[#333] border border-[#444]'
+                }`}
+              >
+                <Grid3X3 className="w-4 h-4" />
+                Grid de Ocupação
+              </button>
+              <button
+                onClick={() => setActiveTab('gantt')}
+                className={`flex items-center gap-2 px-4 py-2.5 rounded-lg font-medium transition-colors ${
+                  activeTab === 'gantt'
+                    ? 'bg-[#00ff88] text-[#1a1a1a]'
+                    : 'bg-[#2a2a2a] text-white hover:bg-[#333] border border-[#444]'
+                }`}
+              >
+                <BarChart3 className="w-4 h-4" />
+                Gantt por OP
+              </button>
             </div>
 
+            {/* Conteúdo da Tab */}
+            {activeTab === 'occupation' ? (
+              <OccupationGrid 
+                onViewGantt={handleViewGantt} 
+                schedules={schedules}
+                orders={orders}
+                projects={projects}
+              />
+            ) : (
+              <div className="bg-[#1e1e1e] rounded-xl border border-[#333] overflow-hidden flex flex-col flex-1">
+                <div className="p-4 border-b border-[#333] bg-[#222] flex justify-between items-center">
+                  <div>
+                    <h2 className="font-bold text-white flex items-center gap-2">
+                      <Calendar className="w-5 h-5 text-[#00ff88]" />
+                      Cronograma Mensal (Gantt)
+                    </h2>
+                    <p className="text-xs text-[#666]">
+                      {selectedOrderId 
+                        ? `Mostrando: ${filteredScheduledOrders[0]?.orderNumber || 'OP Selecionada'}` 
+                        : `Visualização de todas as OPs`
+                      }
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-4">
+                    {/* Navegação de Mês */}
+                    <div className="flex items-center gap-2 bg-[#111] p-1 rounded border border-[#333]">
+                      <button 
+                        onClick={() => handleMonthChange('prev')}
+                        className="p-1 hover:bg-[#333] rounded transition-colors text-white"
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <span className="text-sm font-bold text-white px-2 min-w-[120px] text-center">
+                        {currentMonth.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' })}
+                      </span>
+                      <button 
+                        onClick={() => handleMonthChange('next')}
+                        className="p-1 hover:bg-[#333] rounded transition-colors text-white"
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+                  
+                    {selectedOrderId && (
+                      <button 
+                        onClick={() => setSelectedOrderId(null)}
+                        className="text-xs bg-red-500/20 text-red-400 px-3 py-1.5 rounded hover:bg-red-500/30 transition-colors"
+                      >
+                        ✕ Limpar filtro
+                      </button>
+                    )}
+                    <div className="flex items-center gap-2 text-xs">
+                      <div className="w-3 h-3 rounded-full bg-[#00ff88]"></div> Planejado
+                    </div>
+                  </div>
+                </div>
+
             <div className="flex-1 overflow-auto relative">
+              {isRescheduling && (
+                <div className="absolute inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center">
+                  <div className="bg-[#2a2a2a] p-4 rounded-xl flex items-center gap-3 border border-[#333] shadow-2xl">
+                    <Loader2 className="w-6 h-6 text-[#00ff88] animate-spin" />
+                    <span className="text-white font-medium">Replanejando Cronograma...</span>
+                  </div>
+                </div>
+              )}
+              
               <div className="min-w-[1200px]">
                 {/* Header dos Dias */}
                 <div className="flex border-b border-[#333] sticky top-0 bg-[#222] z-10">
-                  <div className="w-48 p-3 border-r border-[#333] font-bold text-sm text-[#888] shrink-0 bg-[#222]">
-                    Estação / OP
+                  <div className="w-48 p-2 text-left text-xs font-bold text-[#888] border-r border-[#333] shrink-0 bg-[#222] sticky left-0 z-20">
+                    Posto
                   </div>
-                  {calendarDays.map(day => (
-                    <div key={day.toISOString()} className="flex-1 min-w-[100px] p-2 border-r border-[#333] text-center">
-                      <div className="text-[#888] text-xs uppercase">{day.toLocaleDateString('pt-BR', { weekday: 'short' })}</div>
-                      <div className="text-white font-bold text-sm">{day.getDate()}</div>
-                    </div>
-                  ))}
+                  
+                  {/* Container Flexível para Dias */}
+                  <div className="flex-1 flex">
+                    {calendarDays.map(day => {
+                      const isWeekend = day.getDay() === 0 || day.getDay() === 6;
+                      const isToday = day.toDateString() === new Date().toDateString();
+                      
+                      return (
+                        <div 
+                          key={day.toISOString()} 
+                          className={`flex-1 min-w-[40px] p-1 border-r border-[#333] text-center shrink-0 ${
+                            isWeekend ? 'bg-[#1a1a1a]' : ''
+                          } ${isToday ? 'bg-[#00ff88]/10' : ''}`}
+                        >
+                          <div className="text-[#666] text-[10px] uppercase">{day.toLocaleDateString('pt-BR', { weekday: 'short' }).substring(0, 3)}</div>
+                          <div className={`font-bold text-xs ${
+                            isToday ? 'text-[#00ff88]' : 'text-white'
+                          }`}>{day.getDate()}</div>
+                        </div>
+                      );
+                    })}
+                  </div>
                 </div>
 
                 {/* Linhas por Estação */}
                 {DEFAULT_STATIONS.map(station => (
-                  <div key={station.id} className="flex border-b border-[#333] min-h-[60px] group hover:bg-[#252525]">
+                  <div key={station.id} className="flex border-b border-[#333] min-h-[60px] group hover:bg-[#252525] transition-colors">
                     {/* Nome da Estação */}
-                    <div className="w-48 p-3 border-r border-[#333] shrink-0 flex flex-col justify-center sticky left-0 bg-[#1e1e1e] group-hover:bg-[#252525] z-10">
-                      <span className="font-medium text-white text-sm">{station.name}</span>
+                    <div className="w-48 p-2 border-r border-[#333] shrink-0 flex flex-col justify-center sticky left-0 bg-[#1e1e1e] group-hover:bg-[#252525] z-10">
+                      <div className="flex items-center gap-2">
+                        <div className={`w-2 h-2 rounded-full ${station.color.replace('bg-', 'bg-').split('-')[1] === 'blue' ? 'bg-blue-500' : station.color}`}></div>
+                        <span className="text-xs font-medium text-white whitespace-nowrap">{station.name}</span>
+                      </div>
                     </div>
 
                     {/* Colunas dos Dias (Background) e Barras */}
-                    <div className="flex-1 flex relative">
+                    {/* Ref para medir largura do container */}
+                    <div className="flex-1 flex relative" ref={ganttContainerRef}>
                       {/* Grid Background */}
-                      {calendarDays.map(day => (
-                        <div key={day.toISOString()} className="flex-1 min-w-[100px] border-r border-[#333/30] h-full"></div>
-                      ))}
+                      {calendarDays.map(day => {
+                        const isWeekend = day.getDay() === 0 || day.getDay() === 6;
+                        return (
+                          <div 
+                            key={day.toISOString()} 
+                            className={`flex-1 min-w-[40px] border-r border-[#333/30] h-full shrink-0 ${isWeekend ? 'bg-[#151515]' : ''}`}
+                          ></div>
+                        );
+                      })}
 
                       {/* Barras de OPs */}
                       <div className="absolute inset-0 top-1 bottom-1">
-                        {scheduledOrders.map((order, orderIdx) => {
+                        {filteredScheduledOrders.map((order, orderIdx) => {
+                           if (!order.isScheduled) return null;
+                           
                            const item = order.schedule.find((s: any) => s.stationId === station.id);
                            if (!item) return null;
                            
-                           // Calcular posição global
-                           const dayWidth = 100; // px (min-w definido acima)
-                           const startDayIndex = calendarDays.findIndex(d => {
-                             const dayEnd = new Date(d); dayEnd.setHours(23,59,59,999);
-                             return item.start <= dayEnd.getTime();
-                           });
+                           // Verificar se está visível no mês atual
+                           const monthStart = calendarDays[0].getTime();
+                           const monthDuration = calendarDays.length * 24 * 60 * 60 * 1000;
+                           const monthEnd = monthStart + monthDuration;
                            
-                           if (startDayIndex === -1 && item.end < calendarDays[0].getTime()) return null; // Passado
-                           if (startDayIndex === -1 && item.start > calendarDays[calendarDays.length-1].getTime()) return null; // Futuro
+                           if (item.end < monthStart || item.start > monthEnd) return null;
+
+                           // Calcular posição em PORCENTAGEM
+                           const startDiff = Math.max(0, item.start - monthStart);
+                           const startPercent = (startDiff / monthDuration) * 100;
                            
-                           const effectiveStartIndex = startDayIndex === -1 ? 0 : startDayIndex;
-                           const startOffset = startDayIndex === -1 ? 0 : ((item.start - calendarDays[effectiveStartIndex].getTime()) / (24 * 60 * 60 * 1000)) * dayWidth;
+                           const durationMs = Math.min(item.end, monthEnd) - Math.max(item.start, monthStart);
+                           const widthPercent = (durationMs / monthDuration) * 100;
                            
-                           const durationDays = (item.end - item.start) / (24 * 60 * 60 * 1000);
-                           const width = durationDays * dayWidth;
-                           
-                           // Posição vertical para empilhar se sobrepor (Simplificado: offset based on order index)
-                           const topOffset = (orderIdx % 3) * 5; 
+                           // Dragging Offset (pixels convertidos para %)
+                           let dragOffsetPercent = 0;
+                           if (draggingOrder && draggingOrder.orderId === order.id && ganttContainerRef.current) {
+                             const pxOffset = draggingOrder.currentX - draggingOrder.startX;
+                             const containerWidth = ganttContainerRef.current.scrollWidth;
+                             dragOffsetPercent = (pxOffset / containerWidth) * 100;
+                           }
+
+                           // Posição vertical para empilhar se sobrepor
+                           const topOffset = (orderIdx % 4) * 12; 
 
                            return (
                              <div
                                 key={order.id}
-                                className={`absolute h-[60%] rounded opacity-90 ${item.color} border border-white/20 flex items-center px-2 shadow-sm hover:z-50 hover:opacity-100 hover:scale-105 transition-all cursor-help`}
+                                onMouseDown={(e) => handleMouseDown(e, order.id!, order.start!)}
+                                className={`absolute h-8 rounded opacity-90 ${item.color} border border-white/20 flex items-center px-2 shadow-sm hover:z-50 hover:opacity-100 hover:scale-105 transition-all cursor-grab active:cursor-grabbing`}
                                 style={{
-                                  left: `${(effectiveStartIndex * dayWidth) + startOffset}px`,
-                                  width: `${Math.max(width, 5)}px`,
-                                  top: `${10 + topOffset}%`
+                                  left: `${Math.max(0, startPercent + dragOffsetPercent)}%`,
+                                  width: `${Math.max(widthPercent, 0.5)}%`, // Mínimo de 0.5% para visibilidade
+                                  top: `${5 + topOffset}px`,
+                                  zIndex: draggingOrder?.orderId === order.id ? 100 : 1
                                 }}
                                 title={`${order.orderNumber}\nModelo: ${order.projectName}\nQtd: ${order.quantityPieces}\nInício: ${new Date(item.start).toLocaleString()}\nFim: ${new Date(item.end).toLocaleString()}`}
                              >
@@ -542,6 +791,8 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
                 ))}
               </div>
             </div>
+              </div>
+            )}
           </div>
         </div>
 

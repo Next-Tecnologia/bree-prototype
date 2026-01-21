@@ -467,3 +467,132 @@ export interface ValidationResponse {
   conflicts: GanttConflict[];
   suggestedStartDate?: number;
 }
+
+// ============================================
+// ADVANCED SCHEDULING - NOVOS TIPOS
+// ============================================
+
+/**
+ * Configuração de capacidade de um posto
+ */
+export interface StationCapacity {
+  id: string;
+  stationId: string;
+  
+  // Postos unitários
+  machinesCount: number;
+  operatorsPerMachine: number;
+  shiftsPerDay: number;
+  hoursPerShift: number;
+  efficiencyFactor: number;
+  
+  // Postos em lote
+  isBatchStation: boolean;
+  batchTimeMinutes?: number;
+  batchCapacityType?: 'fixed' | 'variable';
+  batchDefaultCapacity?: number;
+  cyclesPerDay?: number;
+  
+  // Metadados
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Cálculo de capacidade com detalhes
+ */
+export interface CapacityCalculation {
+  stationId: string;
+  stationName: string;
+  dailyCapacityMinutes: number;
+  dailyCapacityHours: number;
+  isBatchStation: boolean;
+  configuration: StationCapacity;
+}
+
+/**
+ * Schedule persistente de uma OP em um posto
+ */
+export interface ProductionSchedulePersistent {
+  id: string;
+  productionOrderId: string;
+  stationId: string;
+  scheduledDate: string;
+  plannedStart: string;
+  plannedEnd: string;
+  plannedQuantity: number;
+  plannedDurationMinutes: number;
+  capacityUsedPercent: number;
+  sequenceOrder: number;
+  status: 'planned' | 'in-progress' | 'completed' | 'delayed' | 'cancelled';
+  actualStart?: string;
+  actualEnd?: string;
+  actualDurationMinutes?: number;
+  notes?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * Ocupação diária de um posto
+ */
+export interface DailyStationLoad {
+  id: string;
+  stationId: string;
+  loadDate: string;
+  totalCapacityMinutes: number;
+  allocatedMinutes: number;
+  availableMinutes: number;
+  occupationPercent: number;
+  projectsCount: number;
+  ordersCount: number;
+  updatedAt: string;
+}
+
+/**
+ * Conflito de scheduling
+ */
+export interface SchedulingConflict {
+  stationId: string;
+  stationName: string;
+  date: string;
+  reason: string;
+  severity: 'low' | 'medium' | 'high' | 'critical';
+  affectedOrders: string[];
+}
+
+/**
+ * Resultado de planejamento
+ */
+export interface SchedulingResult {
+  schedules: ProductionSchedulePersistent[];
+  conflicts: SchedulingConflict[];
+  warnings: string[];
+}
+
+/**
+ * Grid de ocupação (para visualização)
+ */
+export interface OccupationGrid {
+  [stationId: string]: {
+    [date: string]: DailyStationLoad;
+  };
+}
+
+/**
+ * Projeto planejado para um dia específico
+ */
+export interface ProjectForDay {
+  schedule: ProductionSchedulePersistent;
+  order: {
+    id: string;
+    orderNumber: string;
+    quantityPieces: number;
+  } | null;
+  project: {
+    piNumber: string;
+    item: string;
+    model: string;
+    customerName: string;
+  } | null;
+}

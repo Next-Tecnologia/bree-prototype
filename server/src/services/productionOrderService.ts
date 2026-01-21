@@ -9,6 +9,7 @@
 
 import { supabase } from '../config/supabase.js';
 import { APIProductionOrder, CreateProductionOrderDTO } from '../types/index.js';
+import * as advancedSchedulingService from './advancedSchedulingService.js';
 
 /**
  * Transforma snake_case para camelCase
@@ -100,6 +101,20 @@ export async function createOrder(data: CreateProductionOrderDTO): Promise<APIPr
         })
         .eq('id', project.id);
     }
+  }
+
+  // ✅ AGENDAMENTO AUTOMÁTICO: Criar schedule para cada estação
+  try {
+    const priorityMap: Record<string, number> = { low: 1, medium: 2, high: 3 };
+    await advancedSchedulingService.scheduleProductionOrder({
+      productionOrderId: order.id,
+      startDate: new Date().toISOString(),
+      priority: priorityMap[data.priority || 'medium'] || 2
+    });
+    console.log(`✅ Agendamento automático criado para OP ${orderNumber}`);
+  } catch (scheduleError) {
+    console.error(`⚠️ Erro ao criar agendamento automático (OP ainda foi criada):`, scheduleError);
+    // Não lançamos erro aqui para não impedir a criação da OP
   }
 
   return transformOrder(order);

@@ -817,6 +817,152 @@ export const api = {
         body: JSON.stringify(data),
       }),
   },
+
+  /**
+   * MÓDULO: CAPACITY
+   * Gerenciamento de capacidade dos postos
+   */
+  capacity: {
+    /**
+     * Lista todas as configurações de capacidade
+     */
+    getAll: () => 
+      fetchAPI(`${API_URL}/api/capacity`),
+
+    /**
+     * Calcula capacidade de todos os postos com detalhes
+     */
+    getCalculations: () => 
+      fetchAPI(`${API_URL}/api/capacity/calculations`),
+
+    /**
+     * Busca configuração de capacidade de um posto
+     */
+    getByStation: (stationId: string) => 
+      fetchAPI(`${API_URL}/api/capacity/${stationId}`),
+
+    /**
+     * Calcula capacidade diária de um posto
+     */
+    calculateDaily: (stationId: string) => 
+      fetchAPI(`${API_URL}/api/capacity/${stationId}/calculate`),
+
+    /**
+     * Cria ou atualiza configuração de capacidade
+     */
+    upsert: (data: any) => 
+      fetchAPI(`${API_URL}/api/capacity`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    /**
+     * Atualiza múltiplas configurações em lote
+     */
+    bulkUpdate: (capacities: any[]) => 
+      fetchAPI(`${API_URL}/api/capacity/bulk`, {
+        method: 'POST',
+        body: JSON.stringify(capacities),
+      }),
+
+    /**
+     * Atualiza configuração de um posto específico
+     */
+    update: (stationId: string, data: any) => 
+      fetchAPI(`${API_URL}/api/capacity/${stationId}`, {
+        method: 'PUT',
+        body: JSON.stringify(data),
+      }),
+
+    /**
+     * Remove configuração de capacidade
+     */
+    delete: (stationId: string) => 
+      fetchAPI(`${API_URL}/api/capacity/${stationId}`, {
+        method: 'DELETE',
+      }),
+  },
+
+  /**
+   * MÓDULO: ADVANCED SCHEDULING
+   * Planejamento avançado com persistência
+   */
+  advancedScheduling: {
+    /**
+     * Cria planejamento completo para uma OP
+     */
+    scheduleOrder: (data: {
+      productionOrderId: string;
+      startDate?: string;
+      priority?: number;
+    }) => 
+      fetchAPI(`${API_URL}/api/advanced-scheduling/schedule`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    /**
+     * Busca schedules de uma OP
+     */
+    getByOrder: (productionOrderId: string) => 
+      fetchAPI(`${API_URL}/api/advanced-scheduling/order/${productionOrderId}`),
+
+    /**
+     * Busca todos os schedules de ordens ativas
+     */
+    getAllSchedules: () => 
+      fetchAPI(`${API_URL}/api/advanced-scheduling/schedules`),
+
+    /**
+     * Busca ocupação diária de postos
+     */
+    getDailyLoads: (params?: {
+      stationId?: string;
+      startDate?: string;
+      endDate?: string;
+    }) => 
+      fetchAPI(`${API_URL}/api/advanced-scheduling/daily-loads${buildQueryParams(params)}`),
+
+    /**
+     * Busca grid de ocupação completo
+     */
+    getOccupationGrid: (startDate: string, endDate: string) => 
+      fetchAPI(`${API_URL}/api/advanced-scheduling/occupation-grid${buildQueryParams({ startDate, endDate })}`),
+
+    /**
+     * Busca projetos planejados para um posto em um dia
+     */
+    getProjectsForDay: (stationId: string, date: string) => 
+      fetchAPI(`${API_URL}/api/advanced-scheduling/station-day/${stationId}/${date}`),
+
+    /**
+     * Replaneja uma OP para nova data
+     */
+    reschedule: (data: {
+      productionOrderId: string;
+      newStartDate: string;
+    }) => 
+      fetchAPI(`${API_URL}/api/advanced-scheduling/reschedule`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+
+    /**
+     * Deleta planejamento de uma OP
+     */
+    deleteSchedule: (productionOrderId: string) => 
+      fetchAPI(`${API_URL}/api/advanced-scheduling/order/${productionOrderId}`, {
+        method: 'DELETE',
+      }),
+
+    /**
+     * Agenda todas as OPs não agendadas
+     */
+    scheduleAllUnscheduled: () => 
+      fetchAPI(`${API_URL}/api/advanced-scheduling/schedule-all-unscheduled`, {
+        method: 'POST',
+      }),
+  },
 };
 
 /**
