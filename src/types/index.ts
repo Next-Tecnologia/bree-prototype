@@ -418,3 +418,52 @@ export interface WorkItemLocation {
   createdAt: string;
   updatedAt: string;
 }
+
+// ============================================
+// SCHEDULING - GANTT CHART
+// ============================================
+
+/**
+ * Schedule de uma estação para uma ordem de produção
+ */
+export interface StationSchedule {
+  stationId: string;
+  stationName: string;
+  orderNumber: string;
+  projectId: string;
+  projectName: string;
+  quantityPieces: number;
+  startTime: number; // timestamp
+  endTime: number; // timestamp
+  durationMinutes: number;
+  color?: string;
+}
+
+/**
+ * Conflito detectado no Gantt
+ */
+export interface GanttConflict {
+  stationId: string;
+  stationName: string;
+  conflictingOrders: string[];
+  overlapStart: number;
+  overlapEnd: number;
+  severity: 'warning' | 'critical';
+}
+
+/**
+ * Resposta completa do Gantt
+ */
+export interface GanttScheduleResponse {
+  schedules: StationSchedule[];
+  conflicts: GanttConflict[];
+}
+
+/**
+ * Resposta de validação de OP
+ */
+export interface ValidationResponse {
+  isValid: boolean;
+  conflicts: GanttConflict[];
+  suggestedStartDate?: number;
+}

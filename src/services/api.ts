@@ -792,6 +792,31 @@ export const api = {
     track: (itemCode: string) => 
       fetchAPI(`${API_URL}/api/work-items/track/${encodeURIComponent(itemCode)}`),
   },
+
+  /**
+   * MÓDULO: SCHEDULING
+   * Cálculo e gerenciamento do Gantt de produção
+   */
+  scheduling: {
+    /**
+     * Busca o cronograma completo do Gantt
+     */
+    getGanttSchedule: () => 
+      fetchAPI(`${API_URL}/api/scheduling/gantt`),
+
+    /**
+     * Valida se uma nova OP causaria conflitos
+     */
+    validateOrder: (data: {
+      projectId: string;
+      quantityPieces: number;
+      startDate?: string;
+    }) => 
+      fetchAPI(`${API_URL}/api/scheduling/validate`, {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+  },
 };
 
 /**

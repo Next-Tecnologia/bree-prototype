@@ -7,10 +7,11 @@ import {
   Factory,
   ChevronDown,
   ChevronUp,
-  Package
+  Package,
+  AlertTriangle
 } from 'lucide-react';
 import { api } from '../services/api';
-import { Project, ProductionOrder, StationTime } from '../types';
+import { Project, ProductionOrder, GanttScheduleResponse, StationSchedule, StationTime } from '../types';
 import { useNavigate } from 'react-router-dom';
 
 interface ProductionPlanningProps {
@@ -23,14 +24,16 @@ const DEFAULT_STATIONS = [
   { id: 'solda-elo', name: 'Solda do Elo', color: 'bg-indigo-500' },
   { id: 'montagem-nucleo', name: 'Montagem Núcleo', color: 'bg-purple-500' },
   { id: 'solda-aluminio', name: 'Solda Alumínio', color: 'bg-pink-500' },
-  { id: 'teste-seco', name: 'Teste a Seco', color: 'bg-orange-500' },
+  { id: 'solda-componentes', name: 'Solda Componentes', color: 'bg-red-500' },
   { id: 'montagem-caixa', name: 'Montagem Caixa', color: 'bg-rose-500' },
+  { id: 'teste-seco', name: 'Teste a Seco', color: 'bg-orange-500' },
   { id: 'solda-tampa', name: 'Solda Tampa', color: 'bg-amber-500' },
   { id: 'autoclave', name: 'Autoclave', color: 'bg-yellow-500' },
-  { id: 'estufa', name: 'Estufa', color: 'bg-lime-500' },
-  { id: 'laboratorio', name: 'Laboratório', color: 'bg-green-500' },
-  { id: 'pintura', name: 'Pintura', color: 'bg-emerald-500' },
-  { id: 'embalagem', name: 'Embalagem', color: 'bg-teal-500' }
+  { id: 'maquina-impregnacao', name: 'Máquina de Impregnação', color: 'bg-lime-500' },
+  { id: 'estufa', name: 'Estufa', color: 'bg-green-500' },
+  { id: 'laboratorio', name: 'Laboratório', color: 'bg-emerald-500' },
+  { id: 'pintura', name: 'Pintura', color: 'bg-teal-500' },
+  { id: 'embalagem', name: 'Embalagem', color: 'bg-cyan-500' }
 ];
 
 const BATCH_STATIONS = ['autoclave', 'maquina-impregnacao', 'estufa', 'laboratorio', 'pintura'];
