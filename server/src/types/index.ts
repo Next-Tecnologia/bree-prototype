@@ -10,6 +10,8 @@ export type ActionTaken = 'scrap' | 'rework' | 'concession';
 export type DowntimeCategory = 'Setup' | 'Maintenance' | 'Material' | 'Quality' | 'Other';
 export type AlertType = 'bottleneck' | 'delay' | 'quality' | 'maintenance' | 'estufa-complete';
 export type BatchStatus = 'in-progress' | 'completed';
+export type AutoclaveCycleType = 'secagem' | 'impregnacao';
+export type AutoclaveSlotStatus = 'planned' | 'locked' | 'active' | 'completed';
 
 // ============================================
 // INTERFACES DE BANCO DE DADOS
@@ -231,6 +233,7 @@ export interface Project {
   stationTimes?: StationTime[];
   documents?: ProductionDocument[];
   windingSpecs?: WindingSpecs;
+  autoclaveCycleType?: AutoclaveCycleType;
 }
 
 export interface ProductionOrder {
@@ -339,12 +342,50 @@ export interface Operator {
   name: string;
   badge: string;
 }
+export interface MachineConfiguration {
+  railPositions?: number[];
+  standardTimeDrying?: number;
+  standardTimeImpregnation?: number;
+  bufferDays?: number;
+}
+
 export interface Machine {
   id: string;
   name: string;
   type: string;
   status: 'available' | 'in-use' | 'maintenance';
+  configuration?: MachineConfiguration;
 }
+
+export interface RailAllocation {
+  railIndex: number;
+  carts: number;
+}
+
+export interface AutoclaveSlot {
+  id: string;
+  machineId: string;
+  startTime: string;
+  endTime: string;
+  cycleType: AutoclaveCycleType;
+  status: AutoclaveSlotStatus;
+  createdAt: string;
+  updatedAt: string;
+  machine?: Machine;
+  items?: AutoclaveSlotItem[];
+}
+
+export interface AutoclaveSlotItem {
+  id: string;
+  slotId: string;
+  productionOrderId: string;
+  plannedQuantity: number;
+  scannedQuantity: number;
+  railAllocation: RailAllocation;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CoilProduction {
   id: string;
   projectPiNumber: string;

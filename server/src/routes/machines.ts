@@ -170,9 +170,9 @@ router.put('/:id', async (req: Request, res: Response) => {
       res.status(400).json({ success: false, error: 'ID é obrigatório' });
       return;
     }
-    const { name, type, station_id, status } = req.body;
+    const { name, type, station_id, status, configuration } = req.body;
     
-    const machine = await machineService.updateMachine(id, { name, type, station_id, status });
+    const machine = await machineService.updateMachine(id, { name, type, station_id, status, configuration });
     
     res.json({
       success: true,

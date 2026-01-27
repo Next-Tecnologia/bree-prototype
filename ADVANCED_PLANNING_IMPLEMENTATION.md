@@ -1,354 +1,171 @@
-# 📊 Sistema Avançado de Planejamento de Produção
+# PRD - Sistema de Planejamento Avançado de Autoclaves (APS-Autoclave)
 
-## ✅ Implementação Completa - Backend (FASE 1)
+Este documento define os requisitos técnicos e o plano de implementação para o novo módulo de agendamento de produção focado no gargalo das Autoclaves.
 
-### 🎯 O Que Foi Implementado
+## 1. Contexto e Problema
+A Autoclave é o recurso restritivo da fábrica. Sua capacidade depende diretamente da geometria das peças (altura e profundidade) e da otimização do espaço (trilhos). O sistema atual não considera essas variáveis, gerando gargalos ou ociosidade.
+Precisamos de um sistema que planeje "de dentro para fora" (Center-Out), começando pela Autoclave e distribuindo as tarefas para trás (preparação) e para frente (acabamento).
 
-#### 1. **Banco de Dados** (`server/migrations/009_production_scheduling.sql`)
+## 2. Glossário e Definições
 
-**Tabelas Criadas:**
-- `station_capacity` - Configuração de capacidade de cada posto
-  - Máquinas, operadores, turnos, horas/turno, eficiência
-  - Suporte a postos em lote (autoclave, estufa, etc)
-  - Capacidade fixa vs variável
+### 2.1. Entidades Físicas
+- **Autoclaves (AC):** Equipamentos de cura. Possuem trilhos em alturas fixas.
+- **Carrinho:** Unidade de transporte. Dimensões: Comprimento 1020mm. Possui 2 fileiras.
+- **Trilho:** Suporte lateral na autoclave onde os carrinhos são inseridos. Capacidade: 3 carrinhos por trilho.
+- **Slot de Autoclave:** Um ciclo agendado em uma máquina específica, com hora de início, fim e tipo de ciclo definidos.
 
-- `production_schedules` - Planejamento persistente
-  - Schedule de cada OP em cada posto por dia
-  - Datas planejadas vs reais (comparativo)
-  - Status, duração, % de ocupação
+### 2.2. Grupos de Altura (Peças)
+| Grupo | Altura Máxima (mm) |
+|-------|-------------------|
+| G1    | 375               |
+| G2    | 450               |
+| G3    | 665               |
+| G4    | 875               |
+| G5    | 1085              |
+| G6    | 1340              |
+| G7    | 1555              |
+| G8    | 2500              |
 
-- `daily_station_load` - Cache de ocupação diária
-  - Capacidade total vs alocada por dia
-  - Percentual de ocupação
-  - Contadores de projetos
+### 2.3. Configuração das Máquinas (Trilhos - Altura do Chão)
+*Nota: As alturas indicam a posição do suporte. O espaço disponível em um nível é `Altura(Nível+1) - Altura(Nível)`.*
 
-**Funcionalidades Automáticas:**
-- ✅ Funções SQL para calcular capacidade diária
-- ✅ Triggers para atualizar ocupação automaticamente
-- ✅ Dados iniciais (seed) com capacidades padrão
+- **AC1:** [0, 685, 885, 1110, 1360, 1575, 2150]
+- **AC2:** [0, 685, 895, 1370, 1580, 1790, 2050, 2750]
+- **AC3:** [0, 685, 895, 1370, 1580, 1790, 2040, 2710, 3515]
 
-#### 2. **Serviços Backend**
+## 3. Regras de Negócio
 
-**`server/src/services/capacityService.ts`**
-- Gerenciamento de configurações de capacidade
-- Cálculo de capacidade diária
-- Validação de dados
-- CRUD completo
+### 3.1. Cálculo de Carga (Carts Calculation)
+Para cada OP, calcular quantos carrinhos são necessários:
+1.  **Peças por Carrinho:** `Floor(1020 / boxDepth) * 2` (2 fileiras).
+2.  **Total de Carrinhos:** `Ceil(QtdTotalPeças / PeçasPorCarrinho)`.
+3.  **Grupo de Altura:** Determinado pelo `boxHeight` comparado à tabela G1-G8.
 
-**`server/src/services/advancedSchedulingService.ts`**
-- **Algoritmo de Scheduling Avançado:**
-  - ✅ Fluxo contínuo (pipeline) entre postos unitários
-  - ✅ Constraint: posto seguinte nunca termina antes do anterior
-  - ✅ Início assim que há saldo suficiente do posto anterior
-  - ✅ Postos em lote: aguardam término completo do anterior
-  - ✅ Validação de capacidade e conflitos
-  - ✅ Ajuste automático de datas em caso de sobrecarga
+### 3.2. Estratégia de Ocupação Máxima ("Tetris" e Best Fit)
+O objetivo é maximizar o volume útil das autoclaves, evitando desperdício de espaço vertical e combinando cargas de diferentes projetos (Lotes Mistos).
 
-- **Funcionalidades:**
-  - Criar planejamento completo de uma OP
-  - Buscar schedules por OP
-  - Buscar ocupação diária (grid)
-  - Buscar projetos por posto/dia
-  - Replanejar (arrastar e soltar)
-  - Deletar planejamento
+1.  **Lotes Mistos (Batching):** O sistema prioriza preencher slots já abertos (com mesmo ciclo e data compatível) antes de criar novos.
+2.  **Menor Desperdício (Best Fit):** Ao escolher uma máquina/trilho, o algoritmo calcula o espaço livre acima do carrinho (`AlturaTrilhoSuperior - (AlturaTrilhoBase + AlturaCarrinho)`). A alocação que gerar o **menor desperdício positivo** é escolhida. Isso preserva espaços grandes para peças grandes.
+3.  **Tetris Dinâmico (Re-otimização):**
+    - A cada nova carga adicionada a um slot, o sistema **recalcula** toda a disposição das cargas virtuais.
+    - Ordena todas as cargas (existentes + nova) por altura (Decrescente).
+    - Tenta re-encaixar tudo nos trilhos. Se couber, o novo arranjo é salvo.
+    - Isso garante que a ordem de chegada das OPs não prejudique a ocupação final.
+4.  **Colisão Vertical:**
+    - Ao colocar um carrinho no **Nível i** com altura **H_cart**: `Top = H_rail_i + H_cart`.
+    - Qualquer trilho **j** acima onde **H_rail_j < Top** é marcado como **INDISPONÍVEL**.
 
-#### 3. **APIs REST**
+### 3.3. Agendamento Just-in-Time (Reverse Scheduling)
+1.  **Data Alvo:** `Data Entrega - Tempo Pós-Autoclave - Buffer Dias`.
+2.  **Busca de Slot:**
+    - Procurar slot existente com mesmo `Ciclo` (Secagem/Impregnação) próximo à Data Alvo.
+    - Verificar se cabe a carga (usando Lógica de Colisão).
+    - Se couber: Adicionar OP ao slot (Sistema de Cotas).
+    - Se não couber: Criar novo slot na melhor máquina disponível (Best Fit).
 
-**`/api/capacity` - Gerenciamento de Capacidade**
-```
-GET    /api/capacity                    Lista todas as configurações
-GET    /api/capacity/calculations       Calcula capacidades com detalhes
-GET    /api/capacity/:stationId         Busca capacidade de um posto
-POST   /api/capacity                    Cria/atualiza capacidade
-POST   /api/capacity/bulk               Atualiza múltiplas capacidades
-PUT    /api/capacity/:stationId         Atualiza capacidade específica
-DELETE /api/capacity/:stationId         Remove capacidade
-```
+### 3.4. Sistema de Cotas (Quota System)
+- Uma OP pode ser dividida entre múltiplos slots.
+- Ex: OP de 50 peças -> 30 no Slot A (AC1), 20 no Slot B (AC2).
+- Controle: `AutoclaveSlotItem` armazena `plannedQuantity`.
+- Execução: Operador escaneia peças aleatórias da OP. O sistema preenche a cota do primeiro slot disponível até lotar, depois direciona para o próximo.
 
-**`/api/advanced-scheduling` - Planejamento Avançado**
-```
-POST   /api/advanced-scheduling/schedule                    Cria planejamento de OP
-GET    /api/advanced-scheduling/order/:id                   Busca schedules de OP
-GET    /api/advanced-scheduling/daily-loads                 Busca ocupação diária
-GET    /api/advanced-scheduling/occupation-grid            Busca grid completo
-GET    /api/advanced-scheduling/station-day/:station/:date  Projetos do dia
-POST   /api/advanced-scheduling/reschedule                  Replaneja OP
-DELETE /api/advanced-scheduling/order/:id                   Deleta planejamento
-```
+### 3.5. Fluxo de Processo Dinâmico
+- Se `Ciclo == 'impregnacao'`: O roteiro de produção **pula** a estação "Máquina de Impregnação" (vai da Autoclave direto para Estufa).
+- Se `Ciclo == 'secagem'`: Segue fluxo normal (Autoclave -> Máq. Impregnação -> Estufa).
 
----
+### 3.6. Gatilhos de Execução
+O processo de agendamento deve ser disparado **automaticamente** e imediatamente após a criação da Ordem de Produção (OP):
+1.  **Evento:** `productionOrderService.createOrder` é concluído com sucesso.
+2.  **Ação:** O sistema chama (sincrona ou assincronamente) o `AutoclaveService` para alocar a carga.
+3.  **Resultado:** A OP já nasce com status "Planejado" e com suas cotas de autoclave definidas. Não há "fila de espera" para planejamento; a OP entra direto no cronograma reverso.
 
-## 🚀 Próximos Passos - Frontend (FASE 2)
+## 4. Especificação Técnica (Banco de Dados)
 
-### Arquivos a Serem Criados/Modificados
+### 4.1. Alterações em Tabelas Existentes
+- **`projects`**:
+    - `autoclave_cycle_type`: string ('secagem' | 'impregnacao' | null)
+- **`machines`**:
+    - `configuration`: jsonb
+      ```json
+      {
+        "railPositions": [0, 685, ...],
+        "standardTimeDrying": 240,
+        "standardTimeImpregnation": 360
+      }
+      ```
 
-#### 1. **Atualizar Tipos TypeScript** (`src/types/index.ts`)
+### 4.2. Novas Tabelas
+- **`autoclave_slots`**
+    - `id`: uuid (PK)
+    - `machine_id`: uuid (FK machines)
+    - `start_time`: timestamptz
+    - `end_time`: timestamptz
+    - `cycle_type`: string
+    - `status`: string ('planned', 'locked', 'active', 'completed')
+    - `created_at`, `updated_at`
+
+- **`autoclave_slot_items`**
+    - `id`: uuid (PK)
+    - `slot_id`: uuid (FK autoclave_slots)
+    - `production_order_id`: uuid (FK production_orders)
+    - `planned_quantity`: integer (Cota)
+    - `scanned_quantity`: integer (Realizado)
+    - `rail_allocation`: jsonb (Snapshot do planejamento: { "railIndex": 0, "carts": 2 })
+
+## 5. Plano de Implementação (Checkpoints)
+
+### Phase 1: Fundação (Database & Models)
+- [x] **CP 1.1:** Criar migrations para `machines`, `projects`, `autoclave_slots`, `autoclave_slot_items`.
+- [x] **CP 1.2:** Atualizar tipos TypeScript (`types/index.ts`).
+- [x] **CP 1.3:** Criar seed script para popular configurações das Autoclaves (AC1, AC2, AC3).
+
+### Phase 2: Core Logic (Services)
+- [x] **CP 2.1:** Implementar `AutoclaveService` e Lógica de Ocupação.
+    - Função `calculateLoad(project)`: Retorna carrinhos e altura.
+    - Função `optimizeSlot(slotItems)`: O "Tetris Dinâmico" (rearranjo de itens).
+    - Função `checkCollision(machineConfig, currentLoad)`: Validação física.
+- [x] **CP 2.2:** Implementar `SlotManager` (Best Fit & Batching).
+    - Função `findBestSlot`: Busca JIT priorizando slots existentes (Lotes Mistos) e máquinas com menor desperdício (Best Fit).
+    - Função `reserveQuota`: Cria registros em `autoclave_slot_items`.
+
+### Phase 3: Integração de Agendamento
+- [x] **CP 3.1:** Integrar Gatilhos e Fluxo.
+    - ✅ `productionOrderService` dispara `advancedSchedulingService.scheduleProductionOrder` após criação da OP.
+    - ✅ `advancedSchedulingService.scheduleWithAutoclaveAsPivot` usa slots de autoclave como pivô do agendamento reverso.
+    - ✅ Agendamento PRÉ-AUTOCLAVE (reverso) e PÓS-AUTOCLAVE (forward) implementados.
+- [x] **CP 3.2:** Implementar lógica "Split Flow" (Pular Máq. Impregnação).
+    - ✅ Função `buildStationFlow` ajusta fluxo baseado em `has_fuse_link` e `autoclave_cycle_type`.
+    - ✅ Se ciclo = 'impregnacao', o fluxo pula a Máquina de Impregnação.
+
+### Phase 4: Interface e Execução (Completa)
+- [x] **CP 4.1:** Atualizar Frontend `ProjectRegistration` (Adicionar seleção de Ciclo e visualização de carga estimada).
+    - ✅ Campo `autoclaveCycleType` adicionado ao formulário.
+    - ✅ Explicação visual do fluxo baseado no ciclo selecionado.
+- [x] **CP 4.2:** Implementar Tela de Configuração de Autoclaves (CRUD completo de trilhos, tempos e buffer).
+    - ✅ Página `AutoclaveConfiguration.tsx` criada.
+    - ✅ Interface para configurar trilhos, tempos padrão e buffer.
+    - ✅ Preview visual dos espaços disponíveis.
+    - ✅ Rota `/autoclave-config` integrada no App.tsx.
+    - ✅ Botão de acesso adicionado no ProductionPlanning.
+- [x] **CP 4.3:** Implementar Interface do Operador (Scanner) com validação visual de slot/trilho.
+    - ✅ Página `AutoclaveStation.tsx` completamente reformulada.
+    - ✅ Scanner inteligente com validação de OP e cotas.
+    - ✅ Visualização de slots agendados (planned/active).
+    - ✅ Visualização de trilhos e ocupação em tempo real.
+    - ✅ Feedback visual de progresso por OP.
+    - ✅ API backend com rotas para scanner (`/api/autoclave-slots/:slotId/scan`).
+    - ✅ Validação de cotas e mudança automática de status do slot.
+
+## 6. Algoritmo de Tetris (Detalhe)
 ```typescript
-// Adicionar novos tipos
-export interface StationCapacity { ... }
-export interface ProductionSchedule { ... }
-export interface DailyStationLoad { ... }
-export interface ScheduleConflict { ... }
-```
-
-#### 2. **Atualizar API Service** (`src/services/api.ts`)
-```typescript
-export const api = {
-  // ... APIs existentes
-  
-  capacity: {
-    getAll: () => fetchAPI(`${API_URL}/api/capacity`),
-    getByStation: (stationId) => ...,
-    upsert: (data) => ...,
-    bulkUpdate: (data) => ...,
-  },
-  
-  advancedScheduling: {
-    scheduleOrder: (data) => ...,
-    getByOrder: (id) => ...,
-    getDailyLoads: (params) => ...,
-    getOccupationGrid: (startDate, endDate) => ...,
-    getProjectsForDay: (stationId, date) => ...,
-    reschedule: (data) => ...,
-  }
+function checkFit(rails: number[], items: Item[]): boolean {
+  // 1. Ordenar itens por altura (Decrescente)
+  // 2. Para cada item:
+  //    a. Tentar colocar no trilho mais baixo possível (Best Fit).
+  //    b. Verificar se:
+  //       - O trilho já está cheio (max 3 carrinhos).
+  //       - A altura do item não colide com trilhos ocupados acima.
+  //    c. Se couber, marcar espaço ocupado.
+  // 3. Se todos itens couberem, Retorna TRUE.
 }
 ```
-
-#### 3. **Tela de Configuração de Capacidade**
-Criar: `src/pages/CapacityConfiguration.tsx`
-
-**Funcionalidades:**
-- Grid editável com todos os postos
-- Campos: máquinas, operadores, turnos, horas, eficiência
-- Seção especial para postos em lote
-- Cálculo automático de capacidade diária
-- Botão salvar (bulk update)
-
-#### 4. **Nova Tela de Planejamento** 
-Substituir/Melhorar: `src/pages/ProductionPlanning.tsx`
-
-**Layout Principal:**
-```
-┌────────────────────────────────────────────────────────────────┐
-│ [Projetos/OPs] │ [Grid de Ocupação por Posto/Dia com %)      │
-│                │                                               │
-│ PI 12345-01    │  Posto     │21/01│22/01│23/01│24/01│...     │
-│ ├─ OP-001      │  Bobinagem │ 85% │ 92% │ 45% │ 30% │        │
-│ └─ OP-002      │  Solda Elo │ 70% │ 88% │ 90% │ 60% │        │
-│                │  Mont.Núcl │ 20% │ 75% │ 85% │ 80% │        │
-│ PI 12346-01    │  ...       │     │     │     │     │        │
-│ └─ OP-003      │                                               │
-│                │ 🟢 <70%  🟡 70-90%  🔴 >90%  🟣 >100%       │
-└────────────────────────────────────────────────────────────────┘
-
-Botões: [30d] [60d] [90d] [120d] [180d] [365d]
-```
-
-**Funcionalidades:**
-- ✅ Grid de ocupação por posto/dia
-- ✅ Cores por % (verde, amarelo, vermelho, roxo)
-- ✅ Clique na célula: modal com projetos do dia
-- ✅ Botões para escolher horizonte (30-365 dias)
-- ✅ Ao criar OP: botão "Planejar" que chama API
-- ✅ Validação e alertas de conflitos
-
-#### 5. **Modal de Detalhes do Dia**
-Componente: `src/components/StationDayDetails.tsx`
-
-```
-┌──────────────────────────────────────────────┐
-│ 📦 Bobinagem - 21/01/2026                    │
-│ Ocupação: 85% (7.2h de 8.5h)                 │
-├──────────────────────────────────────────────┤
-│                                              │
-│ OP-2026-0015 │ PI 12345-01 │ 20 cap │ 2.5h  │
-│ OP-2026-0018 │ PI 12346-01 │ 15 cap │ 1.9h  │
-│ OP-2026-0022 │ PI 12350-02 │ 25 cap │ 2.8h  │
-│                                              │
-│ [Ver Gantt do Projeto]                       │
-└──────────────────────────────────────────────┘
-```
-
-#### 6. **Gantt Individual do Projeto**
-Componente ou Tela: `src/components/ProjectGantt.tsx`
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│ 🎯 PI 12345-01 - Cliente ABC - Modelo XYZ                      │
-│ Quantidade: 50 cap | Entrega: 15/02/2026                        │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│ Posto           │ 21 │ 22 │ 23 │ 24 │ 25 │ 26 │ 27 │ ...      │
-│ ────────────────┼────┼────┼────┼────┼────┼────┼────┼──────────│
-│ Bobinagem       │████████████████│    │    │    │    │        │
-│ Solda Elo       │    │███████████████│    │    │    │        │
-│ Montagem Núcleo │    │    │███████████████│    │    │        │
-│ ...             │    │    │    │    │    │    │    │        │
-│                                                                 │
-│    [🔄 Replanejar] [↔️ Arrastar] [📋 Detalhes]                 │
-└─────────────────────────────────────────────────────────────────┘
-```
-
-#### 7. **Drag & Drop para Replanejamento**
-- Biblioteca sugerida: `react-dnd` ou `@dnd-kit/core`
-- Arrastar barra do primeiro posto = move todo o projeto
-- Validação automática de conflitos
-- Modal de confirmação com opções:
-  - "Apenas mover (pode gerar conflitos)"
-  - "Reordenar outros projetos automaticamente"
-  - "Cancelar"
-
-#### 8. **Dashboard de Comparativo Planejado vs Realizado**
-Componente: `src/components/PlanningAdherence.tsx`
-
-```
-┌─────────────────────────────────────────────────────────────────┐
-│ 📈 Aderência ao Planejamento                                   │
-├─────────────────────────────────────────────────────────────────┤
-│                                                                 │
-│ Aderência Geral: 87%                                           │
-│                                                                 │
-│ ┌─────────────────┬──────────────┬──────────────┬────────────┐ │
-│ │ Projeto         │ Plan. Início │ Real Início  │ Desvio     │ │
-│ ├─────────────────┼──────────────┼──────────────┼────────────┤ │
-│ │ PI 12345-01     │ 21/01        │ 21/01        │ 0 ✅       │ │
-│ │ PI 12346-01     │ 22/01        │ 24/01        │ +2 ⚠️      │ │
-│ └─────────────────┴──────────────┴──────────────┴────────────┘ │
-└─────────────────────────────────────────────────────────────────┘
-```
-
----
-
-## 📝 Fluxo de Uso Completo
-
-### 1. **Configurar Capacidades** (Uma vez)
-```
-Usuário → Tela Configuração → Define capacidade de cada posto → Salva
-```
-
-### 2. **Criar OP** (Já existe)
-```
-Usuário → Cria OP para um projeto → Define quantidade e prazo
-```
-
-### 3. **Planejar OP** (NOVO)
-```
-Usuário → Clica em "Planejar OP" → Sistema calcula datas → Salva no banco
-```
-
-### 4. **Visualizar Ocupação** (NOVO)
-```
-Usuário → Vê grid com % ocupação → Clica no dia → Vê projetos planejados
-```
-
-### 5. **Replanejar** (NOVO - Drag & Drop)
-```
-Usuário → Seleciona projeto → Arrasta para nova data → Sistema recalcula → Confirma
-```
-
-### 6. **Acompanhar Execução** (NOVO)
-```
-Sistema → Compara planejado vs real → Mostra desvios no dashboard
-```
-
----
-
-## 🛠️ Como Executar a Migração
-
-### 1. **Aplicar Migração SQL no Supabase**
-```sql
--- Copiar conteúdo de: server/migrations/009_production_scheduling.sql
--- Colar no SQL Editor do Supabase
--- Executar
-```
-
-### 2. **Instalar Dependências (se necessário)**
-```bash
-cd server
-npm install
-```
-
-### 3. **Reiniciar Servidor Backend**
-```bash
-npm run dev
-```
-
-### 4. **Testar APIs com Postman/Insomnia**
-```
-GET http://localhost:3001/api/capacity
-GET http://localhost:3001/api/advanced-scheduling/occupation-grid?startDate=2026-01-21&endDate=2026-02-21
-```
-
----
-
-## 📚 Referências Técnicas
-
-### Algoritmo de Scheduling
-
-**Fluxo Contínuo (Pipeline):**
-```
-Bobinagem: ████████████████ (16h)
-Solda Elo:     ████████████████ (inicia após primeira bobina)
-Mont.Núcleo:       ████████████████ (inicia após N bobinas)
-```
-
-**Constraint de Fim:**
-```
-Se posto_atual.fim < posto_anterior.fim:
-  ajustar inicio_atual = fim_anterior - duração_atual
-```
-
-**Validação de Capacidade:**
-```
-Se ocupação > 100%:
-  mover para próximo dia
-Senão se ocupação > 90%:
-  alertar mas aceitar
-```
-
----
-
-## 🎨 Componentes Reutilizáveis Sugeridos
-
-1. **`<OccupationCell>`** - Célula do grid com cor por %
-2. **`<StationRow>`** - Linha do posto no grid
-3. **`<DayModal>`** - Modal com projetos do dia
-4. **`<GanttBar>`** - Barra do Gantt draggável
-5. **`<ConflictAlert>`** - Alerta de conflito
-6. **`<PeriodSelector>`** - Botões 30d, 60d, etc
-7. **`<CapacityForm>`** - Form de configuração de capacidade
-
----
-
-## ⚠️ Observações Importantes
-
-1. **Migração SQL**: Execute a migração 009 antes de usar as APIs
-2. **Dados Seed**: A migração já insere capacidades padrão para todos os postos
-3. **Timezone**: Servidor configurado para America/Sao_Paulo
-4. **Validações**: Backend valida conflitos automaticamente
-5. **Performance**: Grid de ocupação tem cache (daily_station_load)
-6. **Triggers**: Atualização de ocupação é automática ao salvar schedules
-
----
-
-## 🚦 Status Atual
-
-✅ **Backend Completo** - Pronto para uso  
-⏳ **Frontend** - Aguardando implementação  
-📝 **Documentação** - Este arquivo  
-
----
-
-## 💡 Próximas Sessões de Desenvolvimento
-
-**Sessão 1:** Criar tela de configuração de capacidade  
-**Sessão 2:** Implementar grid de ocupação  
-**Sessão 3:** Adicionar modal de detalhes e Gantt individual  
-**Sessão 4:** Implementar drag & drop  
-**Sessão 5:** Dashboard de comparativo  
-
----
-
-**Desenvolvido por:** Paulo Santos  
-**Data:** 21/01/2026  
-**Versão:** 1.0.0

@@ -344,6 +344,12 @@ export interface Machine {
   name: string;
   type: string;
   status: 'available' | 'in-use' | 'maintenance';
+  configuration?: {
+    railPositions?: number[];
+    standardTimeDrying?: number;
+    standardTimeImpregnation?: number;
+    bufferDays?: number;
+  };
 }
 export interface CoilProduction {
   id: string;

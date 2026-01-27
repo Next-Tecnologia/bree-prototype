@@ -131,6 +131,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     piItem: '', cliente: '', tipoCapacitor: '', codigoCapacitor: '', codigoSecao: '',
     rev: '', quantidadeProgramada: '', quantidadeProduzida: '', quantidadeEstoque: '',
     quantidadeProduzirEstoque: '', origemCapacitor: 'Produção', prazoProgramado: '',
+    autoclaveCycleType: '', // CP 4.1: Tipo de ciclo de autoclave
     
     // Bobinagem
     comprimentoAluminio: '', comprimentoBobina: '', diametroEixo: '', numeroVoltas: '',
@@ -253,6 +254,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         codigoCapacitor: project.model,
         quantidadeProgramada: project.quantityPieces?.toString() || (project.totalCoils / (project.specifications?.coilsPerCapacitor || 1)).toString(),
         prazoProgramado: project.targetDate ? project.targetDate.toString().split('T')[0] : '',
+        autoclaveCycleType: (project as any).autoclaveCycleType || '', // CP 4.1
         // Specs
         ...mapSpecsToFormData(project.windingSpecs)
     }));
@@ -760,6 +762,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         capacitance: formData.capacitancia,
         coils_per_capacitor: coilsPerUnit,
         has_fuse_link: formData.tipoCapacitor.includes('FI') || !!formData.modeloEloFusivel,
+        autoclave_cycle_type: formData.autoclaveCycleType || null, // CP 4.1
         start_date: new Date().toISOString(),
         target_date: formData.prazoProgramado ? new Date(formData.prazoProgramado).toISOString() : undefined,
         winding_specs: windingSpecs,
@@ -951,6 +954,29 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                       <option value="Produção">Produção</option>
                       <option value="Estoque">Estoque</option>
                     </Select>
+                  </InputGroup>
+                </div>
+
+                {/* CP 4.1: Ciclo de Autoclave */}
+                <div className="bg-[#121212] p-6 rounded-xl border border-[#333] space-y-4">
+                  <div className="flex items-center gap-3 mb-4">
+                    <Settings className="w-5 h-5 text-[#00ff88]" />
+                    <h3 className="text-white font-bold">Configuração de Autoclave</h3>
+                  </div>
+                  <InputGroup label="Tipo de Ciclo de Autoclave">
+                    <Select 
+                      value={formData.autoclaveCycleType} 
+                      onChange={e => handleInputChange('autoclaveCycleType', e.target.value)}
+                    >
+                      <option value="">Selecione...</option>
+                      <option value="secagem">Secagem (Requer Impregnação Posterior)</option>
+                      <option value="impregnacao">Impregnação (Pula Máq. Impregnação)</option>
+                    </Select>
+                    <p className="text-xs text-[#666] mt-2">
+                      {formData.autoclaveCycleType === 'secagem' && '→ Fluxo: Autoclave → Máq. Impregnação → Estufa'}
+                      {formData.autoclaveCycleType === 'impregnacao' && '→ Fluxo: Autoclave → Estufa (pula impregnação)'}
+                      {!formData.autoclaveCycleType && '* Define o fluxo de processo após a autoclave'}
+                    </p>
                   </InputGroup>
                 </div>
 

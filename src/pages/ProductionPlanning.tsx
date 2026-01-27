@@ -13,7 +13,8 @@ import {
   RefreshCw,
   Loader2,
   ChevronLeft,
-  ChevronRight
+  ChevronRight,
+  Settings
 } from 'lucide-react';
 import { api } from '../services/api';
 import { Project, ProductionOrder, StationTime } from '../types';
@@ -380,10 +381,16 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
               {isScheduling ? 'Agendando...' : 'Agendar OPs Existentes'}
             </button>
             <button 
+              onClick={() => navigate('/autoclave-config')}
+              className="bg-[#00ff88] text-[#1a1a1a] px-6 py-3 rounded-lg font-bold hover:bg-[#00dd77] transition-colors flex items-center gap-2"
+            >
+              <Settings className="w-5 h-5" /> Autoclaves
+            </button>
+            <button 
               onClick={() => navigate('/capacity-config')}
               className="bg-[#2a2a2a] text-white px-6 py-3 rounded-lg font-bold hover:bg-[#333] transition-colors flex items-center gap-2 border border-[#444]"
             >
-              <Factory className="w-5 h-5" /> Configurar Capacidade
+              <Factory className="w-5 h-5" /> Capacidade
             </button>
           </div>
         </div>

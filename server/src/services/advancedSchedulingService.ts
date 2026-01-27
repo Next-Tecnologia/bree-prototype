@@ -11,6 +11,7 @@
 
 import { supabase } from '../config/supabase.js';
 import { calculateDailyCapacity, getCapacityByStation } from './capacityService.js';
+import * as autoclaveService from './autoclaveService.js';
 
 // ============================================
 // TIPOS E INTERFACES
@@ -104,13 +105,13 @@ const BATCH_STATIONS = ['autoclave', 'maquina-impregnacao', 'estufa', 'laborator
 // ============================================
 
 /**
- * Cria planejamento completo para uma ordem de produção
+ * CP 3.1: Cria planejamento completo usando AUTOCLAVE COMO PIVÔ
  * 
- * NOVA LÓGICA:
- * - Postos unitários: Pipeline (sobreposição de processos)
- * - Postos em lote: Sequencial (espera terminar o anterior)
- * - Processos multi-dia: Distribui ocupação em múltiplos dias
- * - Respeita capacidade diária de cada posto
+ * FLUXO:
+ * 1. Aloca slot de autoclave (JIT baseado em due_date)
+ * 2. Agenda postos PRÉ-AUTOCLAVE de forma REVERSA
+ * 3. Agenda postos PÓS-AUTOCLAVE de forma FORWARD
+ * 4. Respeita lógica de elo fusível e tipo de ciclo
  */
 export async function scheduleProductionOrder(request: ScheduleRequest): Promise<ScheduleResult> {
   const { productionOrderId, startDate, priority } = request;
@@ -127,7 +128,9 @@ export async function scheduleProductionOrder(request: ScheduleRequest): Promise
         model,
         station_times,
         coils_per_capacitor,
-        autoclave_capacity
+        autoclave_cycle_type,
+        has_fuse_link,
+        winding_specs
       )
     `)
     .eq('id', productionOrderId)
@@ -137,6 +140,285 @@ export async function scheduleProductionOrder(request: ScheduleRequest): Promise
   if (!order || !order.projects) throw new Error('Ordem de produção ou projeto não encontrado');
 
   const project = order.projects as any;
+  
+  // 🔥 CP 3.1: Se projeto tem autoclave_cycle_type, usar agendamento com pivô
+  if (project.autoclave_cycle_type) {
+    return await scheduleWithAutoclaveAsPivot(order, project, startDate, priority || 0);
+  }
+  
+  // Caso contrário, usar agendamento forward tradicional (fallback)
+  return await scheduleForwardTraditional(order, project, startDate, priority || 0);
+}
+
+/**
+ * CP 3.1: NOVA FUNÇÃO - Agendamento com Autoclave como Pivô Central
+ */
+async function scheduleWithAutoclaveAsPivot(
+  order: any,
+  project: any,
+  startDate: string | undefined,
+  priority: number
+): Promise<ScheduleResult> {
+  const allSchedules: ProductionSchedule[] = [];
+  const conflicts: ScheduleConflict[] = [];
+  const warnings: string[] = [];
+  
+  const productionOrderId = order.id;
+  const quantityCapacitors = order.quantity_pieces;
+  const coilsPerCapacitor = project.coils_per_capacitor || 6;
+  const quantityCoils = quantityCapacitors * coilsPerCapacitor;
+  const stationTimes = project.station_times || [];
+  const hasFuseLink = project.has_fuse_link || false;
+  const autoclaveCycleType = project.autoclave_cycle_type;
+  
+  // 1. CALCULAR CARGA DA AUTOCLAVE
+  const projectForLoad = {
+    ...project,
+    quantity_pieces: quantityCapacitors,
+    winding_specs: project.winding_specs
+  };
+  const loadRequirement = autoclaveService.calculateLoad(projectForLoad);
+  
+  console.log('🔥 CP 3.1: Calculando carga autoclave:', loadRequirement);
+  
+  // 2. ALOCAR SLOT DE AUTOCLAVE (JIT baseado em due_date)
+  const dueDate = order.due_date ? new Date(order.due_date) : new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
+  const earliestStart = startDate ? new Date(startDate) : new Date();
+  
+  const autoclaveSlotResult = await autoclaveService.findBestSlot(
+    loadRequirement,
+    autoclaveCycleType,
+    dueDate,
+    productionOrderId,
+    earliestStart
+  );
+  
+  console.log('🔥 CP 3.1: Slot de autoclave alocado:', autoclaveSlotResult);
+  
+  // 3. RESERVAR QUOTA NO SLOT
+  await autoclaveService.reserveQuota(
+    autoclaveSlotResult.slotId,
+    productionOrderId,
+    quantityCapacitors
+  );
+  
+  // 4. CRIAR FLUXO DE ESTAÇÕES (considerando elo fusível e tipo de ciclo)
+  const fullFlow = buildStationFlow(hasFuseLink, autoclaveCycleType);
+  const autoclaveIndex = fullFlow.findIndex(s => s.id === 'autoclave');
+  
+  if (autoclaveIndex === -1) {
+    throw new Error('Autoclave não encontrada no fluxo');
+  }
+  
+  const preAutoclaveStations = fullFlow.slice(0, autoclaveIndex); // Antes da autoclave
+  const postAutoclaveStations = fullFlow.slice(autoclaveIndex + 1); // Depois da autoclave
+  
+  // 5. CRIAR SCHEDULE PARA AUTOCLAVE (do slot alocado)
+  const autoclaveStart = new Date(autoclaveSlotResult.startTime);
+  const autoclaveEnd = new Date(autoclaveSlotResult.endTime);
+  const autoclaveDuration = (autoclaveEnd.getTime() - autoclaveStart.getTime()) / (60 * 1000);
+  
+  const autoclaveSchedule: ProductionSchedule = {
+    id: '',
+    productionOrderId,
+    stationId: 'autoclave',
+    scheduledDate: autoclaveStart.toISOString().split('T')[0] || '',
+    plannedStart: autoclaveStart.toISOString(),
+    plannedEnd: autoclaveEnd.toISOString(),
+    plannedQuantity: quantityCapacitors,
+    plannedDurationMinutes: autoclaveDuration,
+    capacityUsedPercent: 0, // Calculado pelo sistema de autoclave
+    sequenceOrder: autoclaveIndex,
+    status: 'planned',
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString()
+  };
+  
+  allSchedules.push(autoclaveSchedule);
+  
+  // 6. AGENDAR PRÉ-AUTOCLAVE (REVERSO - de trás para frente)
+  let currentEndTime = new Date(autoclaveStart);
+  
+  for (let i = preAutoclaveStations.length - 1; i >= 0; i--) {
+    const station = preAutoclaveStations[i];
+    if (!station) continue;
+    
+    const stationTime = stationTimes.find((st: any) => st.stationId === station.id);
+    const timePerUnit = stationTime?.timePerUnit || 10;
+    const setupTime = stationTime?.setupTime || 0;
+    const isBatchStation = BATCH_STATIONS.includes(station.id);
+    
+    // Determinar quantidade
+    let quantity = (station.order < STATION_FLOW.findIndex(s => s.id === 'montagem-nucleo')) 
+      ? quantityCoils 
+      : quantityCapacitors;
+    
+    // Calcular duração
+    let totalDurationMinutes: number;
+    if (isBatchStation) {
+      totalDurationMinutes = setupTime + timePerUnit;
+    } else {
+      totalDurationMinutes = setupTime + (timePerUnit * quantity);
+    }
+    
+    // Calcular data de início (reverso)
+    const dailyCapacity = await calculateDailyCapacity(station.id);
+    const stationStartTime = await calculateStartDateBackward(
+      station.id,
+      currentEndTime,
+      totalDurationMinutes
+    );
+    
+    // Criar schedules multi-dia
+    const stationSchedules = await createMultiDaySchedules(
+      productionOrderId,
+      station.id,
+      stationStartTime,
+      totalDurationMinutes,
+      quantity,
+      dailyCapacity,
+      station.order
+    );
+    
+    allSchedules.push(...stationSchedules);
+    
+    // Atualizar para próxima iteração (reversa)
+    if (stationSchedules.length > 0 && stationSchedules[0]) {
+      currentEndTime = new Date(stationSchedules[0].plannedStart);
+    }
+  }
+  
+  // 7. AGENDAR PÓS-AUTOCLAVE (FORWARD - de frente para trás)
+  let currentStartTime = new Date(autoclaveEnd);
+  
+  for (let i = 0; i < postAutoclaveStations.length; i++) {
+    const station = postAutoclaveStations[i];
+    if (!station) continue;
+    
+    const stationTime = stationTimes.find((st: any) => st.stationId === station.id);
+    const timePerUnit = stationTime?.timePerUnit || 10;
+    const setupTime = stationTime?.setupTime || 0;
+    const isBatchStation = BATCH_STATIONS.includes(station.id);
+    
+    // Quantidade sempre em capacitores após autoclave
+    const quantity = quantityCapacitors;
+    
+    // Calcular duração
+    let totalDurationMinutes: number;
+    if (isBatchStation) {
+      totalDurationMinutes = setupTime + timePerUnit;
+    } else {
+      totalDurationMinutes = setupTime + (timePerUnit * quantity);
+    }
+    
+    // Criar schedules multi-dia
+    const dailyCapacity = await calculateDailyCapacity(station.id);
+    const stationSchedules = await createMultiDaySchedules(
+      productionOrderId,
+      station.id,
+      currentStartTime,
+      totalDurationMinutes,
+      quantity,
+      dailyCapacity,
+      autoclaveIndex + 1 + i
+    );
+    
+    allSchedules.push(...stationSchedules);
+    
+    // Warnings para alta ocupação
+    for (const sch of stationSchedules) {
+      if (sch.capacityUsedPercent > 90) {
+        warnings.push(`${station.name} (${sch.scheduledDate}): ocupação ${Math.round(sch.capacityUsedPercent)}%`);
+      }
+    }
+    
+    // Atualizar para próxima iteração
+    const lastSchedule = stationSchedules[stationSchedules.length - 1];
+    if (lastSchedule) {
+      currentStartTime = new Date(lastSchedule.plannedEnd);
+    }
+  }
+  
+  // 8. SALVAR SCHEDULES
+  const savedSchedules = await saveSchedules(allSchedules);
+  
+  // 9. ATUALIZAR OP
+  if (allSchedules.length > 0) {
+    const sortedSchedules = [...allSchedules].sort((a, b) => 
+      new Date(a.plannedStart).getTime() - new Date(b.plannedStart).getTime()
+    );
+    
+    const firstSchedule = sortedSchedules[0];
+    const lastSchedule = sortedSchedules[sortedSchedules.length - 1];
+    
+    if (firstSchedule && lastSchedule) {
+      await supabase
+        .from('production_orders')
+        .update({
+          is_scheduled: true,
+          planned_start_date: firstSchedule.scheduledDate,
+          planned_end_date: lastSchedule.scheduledDate
+        })
+        .eq('id', productionOrderId);
+    }
+  }
+  
+  return {
+    schedules: savedSchedules,
+    conflicts,
+    warnings
+  };
+}
+
+/**
+ * CP 3.1: Constrói fluxo de estações considerando condições do projeto
+ */
+function buildStationFlow(hasFuseLink: boolean, autoclaveCycleType: string): StationConfig[] {
+  const flow: StationConfig[] = [];
+  
+  // PRÉ-AUTOCLAVE
+  flow.push({ id: 'bobinagem', name: 'Bobinagem', order: 0 });
+  
+  // Condicional: Solda do Elo (apenas se TEM elo fusível)
+  if (hasFuseLink) {
+    flow.push({ id: 'solda-elo', name: 'Solda do Elo', order: 1 });
+  }
+  
+  flow.push({ id: 'montagem-nucleo', name: 'Montagem Núcleo', order: 2 });
+  flow.push({ id: 'solda-aluminio', name: 'Solda Alumínio', order: 3 });
+  flow.push({ id: 'solda-componentes', name: 'Solda Componentes', order: 4 });
+  flow.push({ id: 'montagem-caixa', name: 'Montagem Caixa', order: 5 });
+  flow.push({ id: 'teste-seco', name: 'Teste a Seco', order: 6 });
+  flow.push({ id: 'solda-tampa', name: 'Solda Tampa', order: 7 });
+  
+  // PIVÔ
+  flow.push({ id: 'autoclave', name: 'Autoclave', order: 8 });
+  
+  // PÓS-AUTOCLAVE
+  // Condicional: Máquina de Impregnação (apenas se ciclo = 'secagem')
+  if (autoclaveCycleType === 'secagem') {
+    flow.push({ id: 'maquina-impregnacao', name: 'Máquina de Impregnação', order: 9 });
+  }
+  
+  flow.push({ id: 'estufa', name: 'Estufa', order: 10 });
+  flow.push({ id: 'laboratorio', name: 'Laboratório', order: 11 });
+  flow.push({ id: 'pintura', name: 'Pintura', order: 12 });
+  flow.push({ id: 'embalagem', name: 'Embalagem', order: 13 });
+  
+  // Reindexar orders
+  return flow.map((s, idx) => ({ ...s, order: idx }));
+}
+
+/**
+ * FALLBACK: Agendamento forward tradicional (para projetos sem autoclave_cycle_type)
+ */
+async function scheduleForwardTraditional(
+  order: any,
+  project: any,
+  startDate: string | undefined,
+  priority: number
+): Promise<ScheduleResult> {
+  const productionOrderId = order.id;
   const stationTimes = project.station_times || [];
   const coilsPerCapacitor = project.coils_per_capacitor || 6;
   const quantityCapacitors = order.quantity_pieces;
@@ -264,11 +546,13 @@ export async function scheduleProductionOrder(request: ScheduleRequest): Promise
     }
 
     // Atualizar tracking para próximo posto
-    const lastSchedule = stationSchedules[stationSchedules.length - 1];
-    const firstSchedule = stationSchedules[0];
-    if (lastSchedule && firstSchedule) {
-      previousStationEnd = new Date(lastSchedule.plannedEnd);
-      previousStationStart = new Date(firstSchedule.plannedStart);
+    if (stationSchedules.length > 0) {
+      const lastSchedule = stationSchedules[stationSchedules.length - 1];
+      const firstSchedule = stationSchedules[0];
+      if (lastSchedule && firstSchedule) {
+        previousStationEnd = new Date(lastSchedule.plannedEnd);
+        previousStationStart = new Date(firstSchedule.plannedStart);
+      }
     }
   }
 

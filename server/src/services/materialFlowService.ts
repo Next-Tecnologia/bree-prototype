@@ -15,6 +15,7 @@ import { supabase } from '../config/supabase.js';
 interface ProjectData {
   has_fuse_link?: boolean;
   requires_drying?: boolean;
+  autoclave_cycle_type?: 'secagem' | 'impregnacao';
   pi_number?: string;
   item?: string;
 }
@@ -35,6 +36,10 @@ interface WorkItem {
  * 
  * Define a sequência de estações por onde cada item passa.
  * Algumas transições são condicionais (baseadas no projeto).
+ * 
+ * CP 3.1 & CP 3.2: Lógica de Split Flow
+ * - Bobinagem: Se TEM elo fusível → solda-elo, senão → montagem-nucleo
+ * - Autoclave: Se ciclo = 'secagem' → maquina-impregnacao, senão → estufa
  */
 const PRODUCTION_FLOW: Record<string, string | ((project: ProjectData) => string)> = {
   'bobinagem': (project: ProjectData) => 
@@ -48,8 +53,15 @@ const PRODUCTION_FLOW: Record<string, string | ((project: ProjectData) => string
   'teste-seco': 'solda-tampa',
   'solda-tampa': 'autoclave',
   
-  'autoclave': (project: ProjectData) => 
-    project.requires_drying ? 'maquina-impregnacao' : 'estufa',
+  // CP 3.2: Split Flow baseado no tipo de ciclo da autoclave
+  'autoclave': (project: ProjectData) => {
+    // Nova lógica: usar autoclave_cycle_type
+    if (project.autoclave_cycle_type === 'secagem') {
+      return 'maquina-impregnacao'; // Ciclo de secagem → precisa impregnação
+    }
+    // Ciclo de impregnação ou legado (requires_drying) → pula impregnação
+    return 'estufa';
+  },
   
   'maquina-impregnacao': 'estufa',
   'estufa': 'laboratorio',
@@ -450,6 +462,8 @@ export async function validateItemForProcessing(
 /**
  * Busca dados do projeto de um work_item
  * 
+ * CP 3.2: Inclui autoclave_cycle_type para lógica de split flow
+ * 
  * @param workItemId - ID do work_item
  * @returns Dados do projeto ou null
  */
@@ -469,7 +483,7 @@ export async function getWorkItemProject(
     
     const { data: project, error: projectError } = await supabase
       .from('projects')
-      .select('has_fuse_link, pi_number, item')
+      .select('has_fuse_link, autoclave_cycle_type, pi_number, item')
       .eq('id', workItem.project_id)
       .single();
     

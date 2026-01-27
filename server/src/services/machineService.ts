@@ -106,27 +106,42 @@ export async function updateMachine(id: string, data: {
   type?: string;
   station_id?: string;
   status?: 'available' | 'in-use' | 'maintenance';
+  configuration?: any;
 }): Promise<Machine> {
   // Verificar se máquina existe
   await getMachineById(id);
   
+  // Preparar objeto de atualização
+  const updateData: any = {
+    updated_at: new Date().toISOString()
+  };
+  
+  if (data.name !== undefined) updateData.name = data.name.trim();
+  if (data.type !== undefined) updateData.type = data.type.trim();
+  if (data.station_id !== undefined) updateData.station_id = data.station_id;
+  if (data.status !== undefined) updateData.status = data.status;
+  
+  // Para JSONB, o Supabase precisa receber o objeto diretamente
+  if (data.configuration !== undefined) {
+    updateData.configuration = JSON.parse(JSON.stringify(data.configuration));
+  }
+  
+  console.log('Atualizando máquina com dados:', JSON.stringify(updateData, null, 2));
+  
   // Atualizar máquina
   const { data: machine, error } = await supabase
     .from('machines')
-    .update({
-      name: data.name?.trim(),
-      type: data.type?.trim(),
-      station_id: data.station_id,
-      status: data.status,
-      updated_at: new Date().toISOString()
-    })
+    .update(updateData)
     .eq('id', id)
     .select()
     .single();
   
   if (error) {
+    console.error('Erro do Supabase:', error);
     throw new Error(`Erro ao atualizar máquina: ${error.message}`);
   }
+  
+  console.log('Máquina atualizada:', JSON.stringify(machine, null, 2));
   
   return machine as Machine;
 }

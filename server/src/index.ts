@@ -41,6 +41,7 @@ import workItemsRouter from './routes/workItems.js';
 import schedulingRouter from './routes/scheduling.js';
 import capacityRouter from './routes/capacity.js';
 import advancedSchedulingRouter from './routes/advancedScheduling.js';
+import autoclavesRouter from './routes/autoclaves.js';
 
 // Carrega variáveis de ambiente
 dotenv.config();
@@ -113,6 +114,7 @@ app.use('/api/work-items', workItemsRouter);
 app.use('/api/scheduling', schedulingRouter);
 app.use('/api/capacity', capacityRouter);
 app.use('/api/advanced-scheduling', advancedSchedulingRouter);
+app.use('/api', autoclavesRouter);
 
 // Rota 404 - Não encontrado
 app.use((req: Request, res: Response) => {
