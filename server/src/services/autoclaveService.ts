@@ -49,19 +49,29 @@ export function calculateLoad(project: Project | CreateProjectDTO): LoadRequirem
     quantityPieces = dto.quantity_pieces || 0;
   }
   
+  console.log('🔍 [CARGA AUTOCLAVE] Iniciando cálculo de carga:');
+  console.log('  - Quantidade de peças:', quantityPieces);
+  
   if (!specs || !specs.technicalFeatures) {
-    console.warn('Missing winding specs for load calculation. Defaulting to worst case.');
+    console.warn('⚠️ Missing winding specs for load calculation. Defaulting to worst case.');
     return { carts: 1, heightGroup: 'G8', maxHeight: 2500 };
   }
 
   const boxDepthStr = specs.technicalFeatures.boxDepth || '0';
   const boxHeightStr = specs.technicalFeatures.boxHeight || '0';
   
+  console.log('  - boxDepth (string):', boxDepthStr);
+  console.log('  - boxHeight (string):', boxHeightStr);
+  
   const boxDepth = parseFloat(boxDepthStr);
   const boxHeight = parseFloat(boxHeightStr);
+  
+  console.log('  - boxDepth (parsed):', boxDepth);
+  console.log('  - boxHeight (parsed):', boxHeight);
 
   if (isNaN(boxDepth) || isNaN(boxHeight) || boxDepth === 0) {
-     return { carts: Math.ceil(quantityPieces / 10), heightGroup: 'G8', maxHeight: 2500 };
+    console.warn('⚠️ Dimensões inválidas. Usando fallback.');
+    return { carts: Math.ceil(quantityPieces / 10), heightGroup: 'G8', maxHeight: 2500 };
   }
 
   const piecesPerRow = Math.floor(CART_LENGTH / boxDepth);
@@ -73,6 +83,12 @@ export function calculateLoad(project: Project | CreateProjectDTO): LoadRequirem
   if (!group) group = HEIGHT_GROUPS[HEIGHT_GROUPS.length - 1];
   
   const safeGroup = group || { name: 'G8', maxHeight: 2500 };
+  
+  console.log('  - Peças por fileira:', piecesPerRow);
+  console.log('  - Peças por carrinho:', piecesPerCart);
+  console.log('  - Total de carrinhos:', totalCarts);
+  console.log('  - Grupo de altura:', safeGroup.name);
+  console.log('  - Altura máxima:', Math.max(boxHeight, safeGroup.maxHeight));
 
   return {
     carts: totalCarts,
@@ -141,14 +157,27 @@ export function optimizeSlot(
   for (const item of sortedItems) {
     let cartsRemaining = item.quantityCarts;
     
+    console.log(`🔧 [OPTIMIZE] Item ${item.id}: tentando alocar ${item.quantityCarts} carrinhos de ${item.cartHeight}mm`);
+    
     while (cartsRemaining > 0) {
       let bestMove: { r: number, d: number, waste: number } | null = null;
       let minWaste = Number.MAX_VALUE;
+      
+      console.log(`🔧 [OPTIMIZE] Restam ${cartsRemaining} carrinhos para alocar`);
 
       for (let r = 0; r < railPositions.length; r++) {
-        const waste = checkFitOnRail(r, item.cartHeight, railPositions);
-        if (waste === -1) continue;
-
+        // Calcular desperdício baseado em geometria (para best fit)
+        const cartTop = (railPositions[r] || 0) + item.cartHeight;
+        let nextRailHeight = Number.MAX_SAFE_INTEGER;
+        for (let j = r + 1; j < railPositions.length; j++) {
+          const rh = railPositions[j];
+          if (rh !== undefined && rh >= cartTop) {
+            nextRailHeight = rh;
+            break;
+          }
+        }
+        const waste = nextRailHeight === Number.MAX_SAFE_INTEGER ? 0 : nextRailHeight - cartTop;
+        
         for (let d = 0; d < CARTS_PER_RAIL; d++) {
           const row = grid[r];
           if (!row) continue;
@@ -156,9 +185,10 @@ export function optimizeSlot(
           if (!cell) continue;
           
           if (!cell.occupied && !cell.blocked) {
-            const cartTop = (railPositions[r] || 0) + item.cartHeight;
             let collisionAbove = false;
+            let collisionBelow = false;
             
+            // Verificar colisão com carrinhos ACIMA
             for (let k = r + 1; k < railPositions.length; k++) {
               if ((railPositions[k] || 0) < cartTop) {
                  const kRow = grid[k];
@@ -169,7 +199,19 @@ export function optimizeSlot(
               }
             }
             
-            if (!collisionAbove) {
+            // Verificar colisão com carrinhos ABAIXO
+            for (let k = r - 1; k >= 0; k--) {
+              const kRow = grid[k];
+              if (kRow && kRow[d] && kRow[d].occupied) {
+                const lowerCartTop = (railPositions[k] || 0) + kRow[d].cartHeight;
+                if (lowerCartTop > (railPositions[r] || 0)) {
+                  collisionBelow = true;
+                  break;
+                }
+              }
+            }
+            
+            if (!collisionAbove && !collisionBelow) {
               if (waste < minWaste) {
                 minWaste = waste;
                 bestMove = { r, d, waste };
@@ -215,16 +257,52 @@ export function optimizeSlot(
   return finalAllocations;
 }
 
+/**
+ * Tenta alocar o máximo possível de carrinhos em uma máquina
+ * Retorna quantos carrinhos cabem (pode ser parcial)
+ */
+export function tryPartialFit(
+  machineConfig: MachineConfiguration | undefined,
+  quantityCarts: number,
+  cartHeight: number,
+  productionOrderId: string
+): number {
+  if (!machineConfig) return 0;
+  
+  // Tentar do máximo até 1 carrinho
+  for (let tryCarts = quantityCarts; tryCarts >= 1; tryCarts--) {
+    const testFit = optimizeSlot(
+      machineConfig,
+      [{ id: productionOrderId, quantityCarts: tryCarts, cartHeight }]
+    );
+    
+    if (testFit !== null) {
+      return tryCarts; // Máximo que cabe
+    }
+  }
+  
+  return 0; // Nada cabe
+}
+
 // ============================================
 // SLOT MANAGER (CP 2.2)
 // ============================================
 
-export interface ScheduleResult {
+export interface QuotaAllocation {
   slotId: string;
   startTime: string;
   endTime: string;
   machineId: string;
+  machineName: string;
+  quantity: number; // Quantidade de peças alocadas neste slot
+  carts: number; // Número de carrinhos alocados
   isNewSlot: boolean;
+  railAllocation?: any;
+}
+
+export interface ScheduleResult {
+  allocations: QuotaAllocation[]; // Múltiplas alocações (sistema de cotas)
+  totalAllocated: number;
 }
 
 /**
@@ -235,16 +313,22 @@ export async function findBestSlot(
   cycleType: AutoclaveCycleType,
   targetDate: Date,
   productionOrderId: string,
-  earliestStart: Date = new Date()
+  earliestStart: Date = new Date(),
+  excludedMachineIds: Set<string> = new Set()
 ): Promise<ScheduleResult> {
   
   const { data: machinesData } = await supabase
     .from('machines')
     .select('*')
-    .eq('type', 'autoclave')
+    .ilike('type', '%autoclave%')
     .eq('status', 'available');
 
-  if (!machinesData || machinesData.length === 0) throw new Error('No autoclaves available');
+  if (!machinesData || machinesData.length === 0) {
+    console.error('❌ Nenhuma autoclave encontrada! Verifique se existem máquinas com "autoclave" no tipo.');
+    throw new Error('No autoclaves available');
+  }
+  
+  console.log(`✅ ${machinesData.length} autoclave(s) encontrada(s):`, machinesData.map(m => m.name));
   
   // Cast to ensure TS knows configuration is MachineConfiguration
   const machines = machinesData as unknown as Machine[];
@@ -262,6 +346,8 @@ export async function findBestSlot(
 
   if (existingSlots) {
     for (const slot of existingSlots) {
+      if (excludedMachineIds.has(slot.machine_id)) continue;
+      
       const machine = machines.find(m => m.id === slot.machine_id);
       if (!machine || !machine.configuration) continue;
 
@@ -325,22 +411,35 @@ export async function findBestSlot(
       const fit = optimizeSlot(machine.configuration, currentItems);
       
       if (fit) {
+        // Filter fit for THIS item
+        const myAllocation = fit.filter(f => f.itemId === productionOrderId);
+
+        // TODO: Calcular quantas peças cabem neste slot existente
         return {
-          slotId: slot.id,
-          startTime: slot.start_time,
-          endTime: slot.end_time,
-          machineId: slot.machine_id,
-          isNewSlot: false
+          allocations: [{
+            slotId: slot.id,
+            startTime: slot.start_time,
+            endTime: slot.end_time,
+            machineId: slot.machine_id,
+            machineName: machine.name,
+            quantity: load.carts * 10, // Simplificado: assumir 10 peças/carrinho
+            carts: load.carts,
+            isNewSlot: false,
+            railAllocation: myAllocation
+          }],
+          totalAllocated: load.carts * 10
         };
       }
     }
   }
 
-  // Create New Slot (Best Fit + Compaction)
+  // Create New Slot (Preferir Máquinas Vazias > Best Fit + Compaction)
   let bestMachineId = '';
-  let minWaste = Number.MAX_VALUE;
+  let bestScore = -1;
   
+  // ✅ Filtrar máquinas excluídas (para splitting)
   const validMachines = machines.filter(m => {
+      if (excludedMachineIds.has(m.id)) return false; // Excluir máquinas já usadas
       const config = m.configuration;
       if (!config) return false;
       const railPositions = config.railPositions || [];
@@ -348,6 +447,15 @@ export async function findBestSlot(
   });
 
   if (validMachines.length === 0) throw new Error('No machine fits this load (too tall?)');
+
+  // Verificar quais máquinas estão vazias
+  const { data: allSlots } = await supabase
+    .from('autoclave_slots')
+    .select('machine_id')
+    .in('machine_id', validMachines.map(m => m.id))
+    .in('status', ['planned', 'in-progress']);
+  
+  const occupiedMachineIds = new Set((allSlots || []).map(s => s.machine_id));
 
   for (const machine of validMachines) {
     const config = machine.configuration;
@@ -362,8 +470,16 @@ export async function findBestSlot(
       }
     }
     
-    if (machineMinWaste < minWaste) {
-      minWaste = machineMinWaste;
+    // Score: Máquinas vazias têm score muito alto, depois best fit
+    const isEmpty = !occupiedMachineIds.has(machine.id);
+    const score = isEmpty 
+      ? 1000000 - machineMinWaste  // Máquina vazia: score altíssimo
+      : 1000 - machineMinWaste;     // Máquina ocupada: score baseado em desperdício
+    
+    console.log(`🔍 [SELEÇÃO] ${machine.name}: vazia=${isEmpty}, desperdício=${machineMinWaste}, score=${score}`);
+    
+    if (score > bestScore) {
+      bestScore = score;
       bestMachineId = machine.id;
     }
   }
@@ -371,12 +487,174 @@ export async function findBestSlot(
   const bestMachine = machines.find(m => m.id === bestMachineId);
   if (!bestMachine) throw new Error('Failed to find best machine');
   
+  // ✅ VALIDAR CAPACIDADE REAL usando optimizeSlot
+  console.log(`🔍 [VALIDAÇÃO] Testando se ${load.carts} carrinhos cabem em ${bestMachine.name}...`);
+  
+  const testFit = optimizeSlot(
+    bestMachine.configuration,
+    [{ id: productionOrderId, quantityCarts: load.carts, cartHeight: load.maxHeight }]
+  );
+  
+  let fittedCarts: number;
+  
+  let partialAllocation: any = null;
+
+  if (testFit === null) {
+    console.warn(`⚠️ [VALIDAÇÃO] ${load.carts} carrinhos NÃO CABEM todos juntos em ${bestMachine.name}`);
+    console.log(`🔍 [VALIDAÇÃO] Calculando fit parcial...`);
+    
+    // Tentar fit parcial (Loop manual para capturar alocação)
+    fittedCarts = 0;
+    
+    for (let tryCarts = load.carts - 1; tryCarts >= 1; tryCarts--) {
+       const fit = optimizeSlot(
+         bestMachine.configuration, 
+         [{ id: productionOrderId, quantityCarts: tryCarts, cartHeight: load.maxHeight }]
+       );
+       if (fit) {
+           fittedCarts = tryCarts;
+           partialAllocation = fit;
+           break;
+       }
+    }
+    
+    if (fittedCarts === 0) {
+      console.error(`❌ [VALIDAÇÃO] NENHUM carrinho cabe em ${bestMachine.name}!`);
+      throw new Error(`Load height ${load.maxHeight}mm does not fit in any rail of ${bestMachine.name}`);
+    }
+    
+    console.log(`✅ [VALIDAÇÃO] Fit parcial: cabem ${fittedCarts}/${load.carts} carrinhos em ${bestMachine.name}`);
+  } else {
+    fittedCarts = testFit.length;
+    console.log(`✅ [VALIDAÇÃO] Cabem TODOS os ${fittedCarts} carrinhos em ${bestMachine.name}`);
+  }
+  
+  // ✅ SPLITTING: Se não couber tudo, dividir entre múltiplas máquinas
+  if (fittedCarts < load.carts) {
+    console.warn(`🔀 [SPLITTING] Divisão necessária: ${fittedCarts}/${load.carts} carrinhos cabem em ${bestMachine.name}`);
+    
+    // Calcular peças por carrinho
+    const piecesPerCart = 10; // Simplificado
+    const fittedPieces = fittedCarts * piecesPerCart;
+    const remainingCarts = load.carts - fittedCarts;
+    const remainingPieces = remainingCarts * piecesPerCart;
+    
+    console.log(`📦 [SPLITTING] Alocando ${fittedPieces} peças (${fittedCarts} carrinhos) em ${bestMachine.name}`);
+    console.log(`📦 [SPLITTING] Restam ${remainingPieces} peças (${remainingCarts} carrinhos) para alocar`);
+    
+    // Criar slot para a parte que cabe
+    const config = bestMachine.configuration;
+    const durationMinutes = cycleType === 'secagem' 
+      ? (config?.standardTimeDrying || 240)
+      : (config?.standardTimeImpregnation || 360);
+    
+    const bufferDays = config?.bufferDays || 2;
+    const idealEnd = new Date(targetDate);
+    idealEnd.setDate(idealEnd.getDate() - bufferDays);
+    const idealStart = new Date(idealEnd.getTime() - durationMinutes * 60000);
+    
+    const { data: lastSlots } = await supabase
+      .from('autoclave_slots')
+      .select('end_time')
+      .eq('machine_id', bestMachineId)
+      .order('end_time', { ascending: false })
+      .limit(1);
+      
+    const lastSlotEndStr = lastSlots && lastSlots.length > 0 ? lastSlots[0].end_time : null;
+    const machineFreeTime = lastSlotEndStr ? new Date(lastSlotEndStr) : new Date();
+    const now = new Date();
+    const absoluteMinStart = new Date(Math.max(machineFreeTime.getTime(), now.getTime(), earliestStart.getTime()));
+    
+    let finalStart: Date;
+    let finalEnd: Date;
+    
+    if (idealStart >= absoluteMinStart) {
+      finalStart = idealStart;
+      finalEnd = idealEnd;
+    } else {
+      finalStart = absoluteMinStart;
+      finalEnd = new Date(finalStart.getTime() + durationMinutes * 60000);
+    }
+    
+    const { data: firstSlot, error: firstError } = await supabase
+      .from('autoclave_slots')
+      .insert({
+        machine_id: bestMachineId,
+        start_time: finalStart.toISOString(),
+        end_time: finalEnd.toISOString(),
+        cycle_type: cycleType,
+        status: 'planned'
+      })
+      .select()
+      .single();
+      
+    if (firstError || !firstSlot) throw firstError;
+    
+    const firstAllocation: QuotaAllocation = {
+      slotId: firstSlot.id,
+      startTime: firstSlot.start_time,
+      endTime: firstSlot.end_time,
+      machineId: firstSlot.machine_id,
+      machineName: bestMachine.name,
+      quantity: fittedPieces,
+      carts: fittedCarts,
+      isNewSlot: true,
+      railAllocation: partialAllocation // Passar alocação parcial
+    };
+    
+    // Recursão: alocar o restante (excluir a máquina já usada)
+    const remainingLoad: LoadRequirement = {
+      carts: remainingCarts,
+      heightGroup: load.heightGroup,
+      maxHeight: load.maxHeight
+    };
+    
+    console.log(`🔁 [SPLITTING] Recursão: buscando slot para ${remainingCarts} carrinhos restantes...`);
+    
+    // ✅ Criar novo Set com a máquina atual excluída
+    const newExcludedMachines = new Set(excludedMachineIds);
+    newExcludedMachines.add(bestMachineId);
+    
+    console.log(`🚫 [SPLITTING] Excluindo máquinas: ${Array.from(newExcludedMachines).map(id => machines.find(m => m.id === id)?.name || id).join(', ')}`);
+    
+    // Chamar recursivamente para o restante
+    const restResult = await findBestSlot(
+      remainingLoad,
+      cycleType,
+      targetDate,
+      productionOrderId,
+      earliestStart,
+      newExcludedMachines
+    );
+    
+    // Combinar alocações
+    return {
+      allocations: [firstAllocation, ...restResult.allocations],
+      totalAllocated: fittedPieces + restResult.totalAllocated
+    };
+  }
+  
   const config = bestMachine.configuration;
   const durationMinutes = cycleType === 'secagem' 
     ? (config?.standardTimeDrying || 240)
     : (config?.standardTimeImpregnation || 360);
-    
-  // Smart Scheduling (Compaction)
+  
+  const bufferDays = config?.bufferDays || 2;
+  
+  // ✅ JIT REAL: Calcular data de início ideal baseada na targetDate
+  // Trabalhar de trás para frente (Just-in-Time)
+  const idealEnd = new Date(targetDate);
+  idealEnd.setDate(idealEnd.getDate() - bufferDays); // Subtrair buffer
+  const idealStart = new Date(idealEnd.getTime() - durationMinutes * 60000);
+  
+  console.log('📅 [JIT] Cálculo de data ideal:');
+  console.log('  - Target Date (entrega):', targetDate.toISOString());
+  console.log('  - Buffer (dias):', bufferDays);
+  console.log('  - Duração ciclo (min):', durationMinutes);
+  console.log('  - Início ideal:', idealStart.toISOString());
+  console.log('  - Fim ideal:', idealEnd.toISOString());
+  
+  // Verificar disponibilidade da máquina
   const { data: lastSlots } = await supabase
     .from('autoclave_slots')
     .select('end_time')
@@ -390,10 +668,22 @@ export async function findBestSlot(
   const now = new Date();
   const absoluteMinStart = new Date(Math.max(machineFreeTime.getTime(), now.getTime(), earliestStart.getTime()));
   
-  // JIT vs Compaction
-  // If we can start ASAP (compact to previous slot), we do it.
-  const finalStart = absoluteMinStart;
-  const finalEnd = new Date(finalStart.getTime() + durationMinutes * 60000);
+  // Escolher entre JIT ideal e o mais cedo possível
+  let finalStart: Date;
+  let finalEnd: Date;
+  
+  if (idealStart >= absoluteMinStart) {
+    // JIT: Pode começar na data ideal
+    finalStart = idealStart;
+    finalEnd = idealEnd;
+    console.log('✅ [JIT] Usando data IDEAL (Just-in-Time)');
+  } else {
+    // Conflito: Data ideal já passou, usar o mais cedo possível
+    finalStart = absoluteMinStart;
+    finalEnd = new Date(finalStart.getTime() + durationMinutes * 60000);
+    console.log('⚠️ [JIT] Data ideal indisponível, usando ASAP');
+    console.log('  - Máquina livre em:', machineFreeTime.toISOString());
+  }
   
   const { data: newSlot, error } = await supabase
     .from('autoclave_slots')
@@ -409,12 +699,23 @@ export async function findBestSlot(
     
   if (error || !newSlot) throw error;
   
+  // TODO: Calcular quantas peças por carrinho
+  const piecesPerCart = 10; // Simplificado
+  const totalPieces = load.carts * piecesPerCart;
+  
   return {
-    slotId: newSlot.id,
-    startTime: newSlot.start_time,
-    endTime: newSlot.end_time,
-    machineId: newSlot.machine_id,
-    isNewSlot: true
+    allocations: [{
+      slotId: newSlot.id,
+      startTime: newSlot.start_time,
+      endTime: newSlot.end_time,
+      machineId: newSlot.machine_id,
+      machineName: bestMachine.name,
+      quantity: totalPieces,
+      carts: load.carts,
+      isNewSlot: true,
+      railAllocation: testFit // Passar alocação completa
+    }],
+    totalAllocated: totalPieces
   };
 }
 
@@ -424,7 +725,8 @@ export async function findBestSlot(
 export async function reserveQuota(
   slotId: string,
   productionOrderId: string,
-  quantity: number
+  quantity: number,
+  railAllocation: any = {}
 ): Promise<void> {
   await supabase
     .from('autoclave_slot_items')
@@ -432,6 +734,6 @@ export async function reserveQuota(
       slot_id: slotId,
       production_order_id: productionOrderId,
       planned_quantity: quantity,
-      rail_allocation: {} 
+      rail_allocation: railAllocation 
     });
 }

@@ -141,12 +141,20 @@ export async function scheduleProductionOrder(request: ScheduleRequest): Promise
 
   const project = order.projects as any;
   
+  // 🔥 CP 3.1: LOGS DE DEBUG
+  console.log('📊 [DEBUG] Dados do Projeto para Agendamento:');
+  console.log('  - PI:', project.pi_number, '-', project.item);
+  console.log('  - autoclave_cycle_type:', project.autoclave_cycle_type);
+  console.log('  - has_fuse_link:', project.has_fuse_link);
+  
   // 🔥 CP 3.1: Se projeto tem autoclave_cycle_type, usar agendamento com pivô
   if (project.autoclave_cycle_type) {
+    console.log('✅ [AGENDAMENTO] Usando fluxo com AUTOCLAVE COMO PIVÔ');
     return await scheduleWithAutoclaveAsPivot(order, project, startDate, priority || 0);
   }
   
   // Caso contrário, usar agendamento forward tradicional (fallback)
+  console.log('⚠️ [AGENDAMENTO] Usando fluxo TRADICIONAL (fallback) - autoclave_cycle_type não definido');
   return await scheduleForwardTraditional(order, project, startDate, priority || 0);
 }
 
@@ -193,14 +201,17 @@ async function scheduleWithAutoclaveAsPivot(
     earliestStart
   );
   
-  console.log('🔥 CP 3.1: Slot de autoclave alocado:', autoclaveSlotResult);
+  console.log('🔥 CP 3.1: Slots de autoclave alocados:', autoclaveSlotResult);
   
-  // 3. RESERVAR QUOTA NO SLOT
-  await autoclaveService.reserveQuota(
-    autoclaveSlotResult.slotId,
-    productionOrderId,
-    quantityCapacitors
-  );
+  // 3. RESERVAR COTAS NOS SLOTS (suporta múltiplas alocações)
+  for (const allocation of autoclaveSlotResult.allocations) {
+    await autoclaveService.reserveQuota(
+      allocation.slotId,
+      productionOrderId,
+      allocation.quantity,
+      allocation.railAllocation
+    );
+  }
   
   // 4. CRIAR FLUXO DE ESTAÇÕES (considerando elo fusível e tipo de ciclo)
   const fullFlow = buildStationFlow(hasFuseLink, autoclaveCycleType);
@@ -213,28 +224,66 @@ async function scheduleWithAutoclaveAsPivot(
   const preAutoclaveStations = fullFlow.slice(0, autoclaveIndex); // Antes da autoclave
   const postAutoclaveStations = fullFlow.slice(autoclaveIndex + 1); // Depois da autoclave
   
-  // 5. CRIAR SCHEDULE PARA AUTOCLAVE (do slot alocado)
-  const autoclaveStart = new Date(autoclaveSlotResult.startTime);
-  const autoclaveEnd = new Date(autoclaveSlotResult.endTime);
-  const autoclaveDuration = (autoclaveEnd.getTime() - autoclaveStart.getTime()) / (60 * 1000);
+  // 5. CRIAR SCHEDULES PARA AUTOCLAVE (uma para cada alocação)
+  for (const allocation of autoclaveSlotResult.allocations) {
+    const autoclaveStart = new Date(allocation.startTime);
+    const autoclaveEnd = new Date(allocation.endTime);
+    
+    // Dividir em segmentos diários para evitar overflow no banco e permitir visualização correta
+    const loopStart = new Date(autoclaveStart);
+    loopStart.setHours(0,0,0,0);
+    const loopEnd = new Date(autoclaveEnd);
+    loopEnd.setHours(0,0,0,0);
+    
+    for (let d = new Date(loopStart); d <= loopEnd; d.setDate(d.getDate() + 1)) {
+        const dateStr = d.toISOString().split('T')[0];
+        
+        // Limites do dia atual
+        const dayStart = new Date(d);
+        dayStart.setHours(0,0,0,0);
+        const dayEnd = new Date(d);
+        dayEnd.setHours(23,59,59,999);
+        
+        // Calcular interseção (minutos neste dia)
+        const effectiveStart = autoclaveStart > dayStart ? autoclaveStart : dayStart;
+        const effectiveEnd = autoclaveEnd < dayEnd ? autoclaveEnd : dayEnd;
+        
+        const durationMillis = effectiveEnd.getTime() - effectiveStart.getTime();
+        const durationMinutes = Math.max(0, Math.ceil(durationMillis / 60000));
+        
+        if (durationMinutes <= 0) continue;
+        
+        // Calcular % de ocupação (Base 24h = 1440 min)
+        const capacityUsedPercent = Math.min(100, (durationMinutes / 1440) * 100);
+
+        const schedule: ProductionSchedule = {
+            id: '',
+            productionOrderId,
+            stationId: 'autoclave',
+            notes: allocation.slotId, // Link com o slot físico
+            scheduledDate: dateStr,
+            plannedStart: effectiveStart.toISOString(),
+            plannedEnd: effectiveEnd.toISOString(),
+            plannedQuantity: allocation.quantity, // Repete a quantidade (referência)
+            plannedDurationMinutes: durationMinutes,
+            capacityUsedPercent: capacityUsedPercent,
+            sequenceOrder: autoclaveIndex,
+            status: 'planned',
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+        };
+        
+        allSchedules.push(schedule);
+    }
+  }
   
-  const autoclaveSchedule: ProductionSchedule = {
-    id: '',
-    productionOrderId,
-    stationId: 'autoclave',
-    scheduledDate: autoclaveStart.toISOString().split('T')[0] || '',
-    plannedStart: autoclaveStart.toISOString(),
-    plannedEnd: autoclaveEnd.toISOString(),
-    plannedQuantity: quantityCapacitors,
-    plannedDurationMinutes: autoclaveDuration,
-    capacityUsedPercent: 0, // Calculado pelo sistema de autoclave
-    sequenceOrder: autoclaveIndex,
-    status: 'planned',
-    createdAt: new Date().toISOString(),
-    updatedAt: new Date().toISOString()
-  };
-  
-  allSchedules.push(autoclaveSchedule);
+  // Usar primeira alocação como referência para JIT reverso
+  const firstAllocation = autoclaveSlotResult.allocations[0];
+  if (!firstAllocation) {
+    throw new Error('Nenhuma alocação de autoclave encontrada');
+  }
+  const autoclaveStart = new Date(firstAllocation.startTime);
+  const autoclaveEnd = new Date(firstAllocation.endTime);
   
   // 6. AGENDAR PRÉ-AUTOCLAVE (REVERSO - de trás para frente)
   let currentEndTime = new Date(autoclaveStart);
@@ -678,9 +727,13 @@ async function createMultiDaySchedules(
     const dayEnd = new Date(dayStart.getTime() + minutesToUse * 60 * 1000);
     
     // Calcular % de ocupação neste dia
-    const capacityUsedPercent = effectiveDailyCapacity > 0 
+    // ✅ LIMITAR A 100% para evitar overflow no banco (NUMERIC(5,2) max = 999.99)
+    let capacityUsedPercent = effectiveDailyCapacity > 0 
       ? (minutesToUse / effectiveDailyCapacity) * 100 
       : 0;
+    
+    // Para processos multi-dia (como autoclave), cada dia deve ser 100%
+    capacityUsedPercent = Math.min(100, capacityUsedPercent);
     
     // Calcular quantidade proporcional (COM CORREÇÃO DE SALDO)
     let dayQuantity = 0;
@@ -813,6 +866,7 @@ export async function getDailyLoads(
 
 /**
  * Busca ocupação de todos os postos para um período (para o grid)
+ * ESPECIAL: Para autoclaves, mostra ocupação por máquina individual
  */
 export async function getOccupationGrid(startDate: string, endDate: string): Promise<{
   [stationId: string]: { [date: string]: DailyStationLoad };
@@ -827,8 +881,184 @@ export async function getOccupationGrid(startDate: string, endDate: string): Pro
     }
     grid[load.stationId][load.loadDate] = load;
   }
+  
+  // ✅ ESPECIAL: Calcular ocupação por máquina individual para autoclaves
+  const autoclaveLoads = await getAutoclaveOccupationByMachine(startDate, endDate);
+  
+  // Adicionar ao grid com chaves específicas (autoclave-AC1, autoclave-AC2, etc.)
+  for (const [machineKey, dateLoads] of Object.entries(autoclaveLoads)) {
+    grid[machineKey] = dateLoads;
+  }
+  
+  // Remover a linha agregada "autoclave" se existir (vamos mostrar as individuais)
+  if (grid['autoclave']) {
+    delete grid['autoclave'];
+  }
 
   return grid;
+}
+
+/**
+ * Calcula ocupação individual de cada autoclave
+ */
+async function getAutoclaveOccupationByMachine(
+  startDate: string, 
+  endDate: string
+): Promise<{ [machineKey: string]: { [date: string]: DailyStationLoad } }> {
+  
+  // Buscar todas as autoclaves
+  const { data: machines } = await supabase
+    .from('machines')
+    .select('id, name')
+    .ilike('type', '%autoclave%')
+    .eq('status', 'available');
+    
+  if (!machines || machines.length === 0) return {};
+  
+  // Buscar slots de autoclave no período com seus schedules
+  const { data: slots } = await supabase
+    .from('autoclave_slots')
+    .select(`
+      id,
+      machine_id,
+      start_time,
+      end_time,
+      items:autoclave_slot_items (
+        production_order_id,
+        planned_quantity
+      )
+    `)
+    .gte('start_time', startDate)
+    .lte('end_time', endDate)
+    .in('status', ['planned', 'in-progress']);
+    
+  if (!slots || slots.length === 0) {
+    console.log('⚠️ Nenhum slot de autoclave encontrado no período', startDate, 'até', endDate);
+    return {};
+  }
+  
+  console.log(`📊 ${slots.length} slot(s) de autoclave encontrados`);
+  
+  // Buscar schedules de autoclave relacionados aos slots
+  const orderIds = slots.flatMap((slot: any) => 
+    (slot.items || []).map((item: any) => item.production_order_id)
+  ).filter(Boolean);
+  
+  let schedules: any[] = [];
+  if (orderIds.length > 0) {
+    const { data: schedulesData } = await supabase
+      .from('production_schedules')
+      .select('*')
+      .eq('station_id', 'autoclave')
+      .in('production_order_id', orderIds)
+      .gte('scheduled_date', startDate)
+      .lte('scheduled_date', endDate)
+      .in('status', ['planned', 'in-progress']);
+      
+    schedules = schedulesData || [];
+  }
+  
+  console.log(`📊 ${schedules.length} schedule(s) de autoclave encontrados`);
+  
+  const result: { [machineKey: string]: { [date: string]: DailyStationLoad } } = {};
+  
+  // Inicializar estrutura para cada autoclave
+  for (const machine of machines) {
+    const machineKey = `autoclave-${machine.name}`;
+    result[machineKey] = {};
+  }
+
+  // Tracker para evitar somar o mesmo slot múltiplas vezes no mesmo dia
+  const slotTracker: Record<string, Set<string>> = {};
+  
+  // Mapear cada schedule para sua máquina através dos slots
+  for (const schedule of schedules) {
+    let relatedSlot = null;
+
+    // 1. Tentar encontrar pelo ID gravado nas notas (solução definitiva para duplicidade)
+    if (schedule.notes && schedule.notes.length > 10) {
+        relatedSlot = slots.find((s: any) => s.id === schedule.notes);
+    }
+
+    // 2. Fallback: Heurística de OP + Horário (para registros antigos)
+    if (!relatedSlot) {
+      relatedSlot = slots.find((slot: any) => {
+        const hasOrder = (slot.items || []).some((item: any) => 
+          item.production_order_id === schedule.production_order_id
+        );
+        
+        if (!hasOrder) return false;
+        
+        // Comparar timestamps com pequena tolerância
+        const slotStart = new Date(slot.start_time).getTime();
+        const scheduleStart = new Date(schedule.planned_start).getTime();
+        
+        return Math.abs(slotStart - scheduleStart) < 1000;
+      });
+    }
+    
+    if (!relatedSlot) {
+      console.warn(`⚠️ Slot não encontrado para schedule ${schedule.id}`);
+      continue;
+    }
+    
+    const machineId = relatedSlot.machine_id;
+    const machine = machines.find(m => m.id === machineId);
+    
+    if (!machine) {
+      console.warn(`⚠️ Máquina ${machineId} não encontrada`);
+      continue;
+    }
+    
+    const machineKey = `autoclave-${machine.name}`;
+    
+    // Como os schedules já são salvos quebrados por dia no banco,
+    // podemos processar cada registro diretamente para a data correspondente.
+    const date = schedule.scheduled_date;
+    const durationMinutes = schedule.planned_duration_minutes || 0;
+    
+    // Criar entrada se não existir
+    if (!result[machineKey][date]) {
+        result[machineKey][date] = {
+            id: `${machineKey}-${date}`,
+            stationId: machineKey,
+            loadDate: date,
+            totalCapacityMinutes: 1440, // Capacidade diária total (24h) para Autoclave
+            allocatedMinutes: 0,
+            availableMinutes: 1440,
+            occupationPercent: 0,
+            projectsCount: 0,
+            ordersCount: 0,
+            updatedAt: new Date().toISOString()
+        };
+    }
+    
+    // Acumular carga APENAS se este slot ainda não foi contabilizado neste dia
+    const trackerKey = `${machineKey}-${date}`;
+    if (!slotTracker[trackerKey]) slotTracker[trackerKey] = new Set();
+    
+    if (!slotTracker[trackerKey].has(relatedSlot.id)) {
+        result[machineKey][date].allocatedMinutes += durationMinutes;
+        slotTracker[trackerKey].add(relatedSlot.id);
+    }
+    
+    result[machineKey][date].ordersCount += 1;
+  }
+  
+  // Calcular percentuais
+  for (const machineKey of Object.keys(result)) {
+    for (const date of Object.keys(result[machineKey])) {
+      const load = result[machineKey][date];
+      if (load) {
+        load.availableMinutes = load.totalCapacityMinutes - load.allocatedMinutes;
+        load.occupationPercent = load.totalCapacityMinutes > 0
+          ? (load.allocatedMinutes / load.totalCapacityMinutes) * 100
+          : 0;
+      }
+    }
+  }
+  
+  return result;
 }
 
 /**

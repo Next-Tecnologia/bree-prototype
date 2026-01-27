@@ -28,8 +28,8 @@ interface OccupationGridProps {
   projects?: any[];
 }
 
-// Configuração de postos
-const STATIONS = [
+// Configuração de postos BASE (sem autoclaves individuais)
+const BASE_STATIONS = [
   { id: 'bobinagem', name: 'Bobinagem', order: 0 },
   { id: 'solda-elo', name: 'Solda do Elo', order: 1 },
   { id: 'montagem-nucleo', name: 'Montagem Núcleo', order: 2 },
@@ -38,7 +38,7 @@ const STATIONS = [
   { id: 'montagem-caixa', name: 'Montagem Caixa', order: 5 },
   { id: 'teste-seco', name: 'Teste a Seco', order: 6 },
   { id: 'solda-tampa', name: 'Solda Tampa', order: 7 },
-  { id: 'autoclave', name: 'Autoclave', order: 8 },
+  // 'autoclave' será substituído por autoclaves individuais dinamicamente
   { id: 'maquina-impregnacao', name: 'Máq. Impregnação', order: 9 },
   { id: 'estufa', name: 'Estufa', order: 10 },
   { id: 'laboratorio', name: 'Laboratório', order: 11 },
@@ -72,6 +72,26 @@ export function OccupationGrid({ onDayClick, onViewGantt, schedules = [], orders
   const [selectedCell, setSelectedCell] = useState<{ stationId: string; date: string } | null>(null);
   const [cellProjects, setCellProjects] = useState<ProjectForDay[]>([]);
   const [loadingCell, setLoadingCell] = useState(false);
+
+  // ✅ Construir lista dinâmica de estações (incluindo autoclaves individuais)
+  const STATIONS = useMemo(() => {
+    // Extrair autoclaves individuais do occupationData
+    const autoclaveKeys = Object.keys(occupationData).filter(k => k.startsWith('autoclave-'));
+    
+    const autoclaveStations = autoclaveKeys.map((key, idx) => ({
+      id: key,
+      name: key.replace('autoclave-', ''), // "Autoclave 01", "Autoclave 02", etc
+      order: 8 + (idx * 0.1) // 8.0, 8.1, 8.2
+    }));
+    
+    // Se não há autoclaves individuais, usar genérica
+    const stations = autoclaveStations.length > 0 
+      ? [...BASE_STATIONS, ...autoclaveStations]
+      : [...BASE_STATIONS, { id: 'autoclave', name: 'Autoclave', order: 8 }];
+    
+    // Ordenar por order
+    return stations.sort((a, b) => a.order - b.order);
+  }, [occupationData]);
 
   // Gerar array de datas do Mês Atual
   const dates = useMemo(() => {

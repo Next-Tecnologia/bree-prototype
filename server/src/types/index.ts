@@ -422,6 +422,7 @@ export interface CreateProjectDTO {
   capacitance?: string;
   coils_per_capacitor?: number;
   has_fuse_link?: boolean;
+  autoclave_cycle_type?: AutoclaveCycleType | null;
   start_date: string;
   target_date?: string;
   status?: ProjectStatus;
@@ -439,6 +440,7 @@ export interface UpdateProjectDTO {
   capacitance?: string;
   coils_per_capacitor?: number;
   has_fuse_link?: boolean;
+  autoclave_cycle_type?: AutoclaveCycleType | null;
   target_date?: string;
   status?: ProjectStatus;
   winding_specs?: WindingSpecs;
