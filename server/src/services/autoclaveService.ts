@@ -34,6 +34,8 @@ export interface LoadRequirement {
   carts: number;
   heightGroup: string;
   maxHeight: number;
+  piecesPerCart: number; // ✅ Adicionado: peças por carrinho (calculado)
+  totalCapacitors: number; // ✅ Adicionado: total de capacitores
 }
 
 /**
@@ -57,7 +59,7 @@ export function calculateLoad(project: Project | CreateProjectDTO): LoadRequirem
   
   if (!specs || !specs.technicalFeatures) {
     console.warn('⚠️ Missing winding specs for load calculation. Defaulting to worst case.');
-    return { carts: 1, heightGroup: 'G8', maxHeight: 2500 };
+    return { carts: 1, heightGroup: 'G8', maxHeight: 2500, piecesPerCart: 10, totalCapacitors: quantityPieces };
   }
 
   const boxDepthStr = specs.technicalFeatures.boxDepth || '0';
@@ -74,7 +76,7 @@ export function calculateLoad(project: Project | CreateProjectDTO): LoadRequirem
 
   if (isNaN(boxDepth) || isNaN(boxHeight) || boxDepth === 0) {
     console.warn('⚠️ Dimensões inválidas. Usando fallback.');
-    return { carts: Math.ceil(quantityPieces / 10), heightGroup: 'G8', maxHeight: 2500 };
+    return { carts: Math.ceil(quantityPieces / 10), heightGroup: 'G8', maxHeight: 2500, piecesPerCart: 10, totalCapacitors: quantityPieces };
   }
 
   const piecesPerRow = Math.floor(CART_LENGTH / boxDepth);
@@ -96,7 +98,9 @@ export function calculateLoad(project: Project | CreateProjectDTO): LoadRequirem
   return {
     carts: totalCarts,
     heightGroup: safeGroup.name,
-    maxHeight: Math.max(boxHeight, safeGroup.maxHeight)
+    maxHeight: Math.max(boxHeight, safeGroup.maxHeight),
+    piecesPerCart: piecesPerCart,
+    totalCapacitors: quantityPieces
   };
 }
 
@@ -449,7 +453,42 @@ export async function findBestSlot(
       return railPositions.some((_: number, r: number) => checkFitOnRail(r, load.maxHeight, railPositions) !== -1);
   });
 
-  if (validMachines.length === 0) throw new Error('No machine fits this load (too tall?)');
+  // ✅ CORREÇÃO MULTI-CICLO (BACKWARD): Se todas as máquinas foram usadas no mesmo ciclo,
+  // criar NOVO CICLO em data ANTERIOR (para garantir que termine no prazo!)
+  // REGRA: Pode produzir ANTES (adiantar), mas NUNCA pode atrasar!
+  if (validMachines.length === 0) {
+    if (excludedMachineIds.size > 0) {
+      console.log(`🔄 [MULTI-CICLO BACKWARD] Todas as ${excludedMachineIds.size} máquinas usadas no ciclo atual`);
+      console.log(`🔄 [MULTI-CICLO BACKWARD] Criando CICLO ANTERIOR para ${load.carts} carrinhos restantes...`);
+      
+      // Buscar quando o ciclo atual COMEÇA (primeiro slot das máquinas excluídas)
+      const { data: firstSlots } = await supabase
+        .from('autoclave_slots')
+        .select('start_time')
+        .in('machine_id', Array.from(excludedMachineIds))
+        .order('start_time', { ascending: true })
+        .limit(1);
+      
+      const firstSlotStartStr = firstSlots && firstSlots.length > 0 ? firstSlots[0].start_time : null;
+      const previousCycleEnd = firstSlotStartStr ? new Date(firstSlotStartStr) : new Date();
+      
+      console.log(`📅 [MULTI-CICLO BACKWARD] Ciclo anterior deve TERMINAR antes de: ${previousCycleEnd.toISOString()}`);
+      
+      // Chamar recursivamente SEM excluir máquinas (novo ciclo!)
+      // MAS com targetDate ajustado para ANTES do ciclo atual
+      return await findBestSlot(
+        load,
+        cycleType,
+        previousCycleEnd,  // Novo targetDate: ANTES do ciclo atual (JIT reverso)
+        productionOrderId,
+        new Date(0),       // Sem limite mínimo (pode começar o quanto antes for necessário)
+        new Set()          // Limpar máquinas excluídas (novo ciclo)
+      );
+    } else {
+      // Nenhuma máquina excluída e nenhuma cabe -> erro real
+      throw new Error('No machine fits this load (too tall?)');
+    }
+  }
 
   // Verificar quais máquinas estão vazias
   const { data: allSlots } = await supabase
@@ -609,7 +648,9 @@ export async function findBestSlot(
     const remainingLoad: LoadRequirement = {
       carts: remainingCarts,
       heightGroup: load.heightGroup,
-      maxHeight: load.maxHeight
+      maxHeight: load.maxHeight,
+      piecesPerCart: load.piecesPerCart || 10,
+      totalCapacitors: load.totalCapacitors || 0
     };
     
     console.log(`🔁 [SPLITTING] Recursão: buscando slot para ${remainingCarts} carrinhos restantes...`);
@@ -702,10 +743,8 @@ export async function findBestSlot(
     
   if (error || !newSlot) throw error;
   
-  // TODO: Calcular quantas peças por carrinho
-  const piecesPerCart = 10; // Simplificado
-  const totalPieces = load.carts * piecesPerCart;
-  
+  // ✅ CORRIGIDO: Retornar -1 como indicador para usar quantidade real da OP
+  // O chamador deve substituir pelo valor correto
   return {
     allocations: [{
       slotId: newSlot.id,
@@ -713,12 +752,12 @@ export async function findBestSlot(
       endTime: newSlot.end_time,
       machineId: newSlot.machine_id,
       machineName: bestMachine.name,
-      quantity: totalPieces,
+      quantity: -1, // Será substituído pela quantidade real da OP
       carts: load.carts,
       isNewSlot: true,
       railAllocation: testFit // Passar alocação completa
     }],
-    totalAllocated: totalPieces
+    totalAllocated: -1 // Será substituído pela quantidade real da OP
   };
 }
 
@@ -801,6 +840,9 @@ export async function allocateCapacitorsWithSharing(
   // PASSO 2: Preencher carrinhos existentes
   console.log('🔍 [SHARED] Passo 2: Preenchendo carrinhos existentes...');
   
+  // ✅ Rastrear slots usados para compartilhamento (para vincular a nova OP)
+  const sharedSlotIds = new Set<string>();
+  
   for (const cart of incompleteCarts) {
     if (remainingCapacitors <= 0) break;
     
@@ -809,6 +851,7 @@ export async function allocateCapacitorsWithSharing(
     
     if (toAllocate > 0) {
       console.log(`  ➕ Alocando ${toAllocate} capacitores no carrinho ${cart.id} (ocupação: ${cart.currentOccupancy}/${cart.maxCapacity})`);
+      console.log(`    📍 Slot do carrinho: ${cart.slotId} (${cart.slot?.startTime} → ${cart.slot?.endTime})`);
       
       try {
         await autoclaveCartService.addCapacitorsToCart(
@@ -819,6 +862,11 @@ export async function allocateCapacitorsWithSharing(
         );
         
         remainingCapacitors -= toAllocate;
+        
+        // ✅ Registrar o slot compartilhado
+        if (cart.slotId) {
+          sharedSlotIds.add(cart.slotId);
+        }
         
         allocations.push({
           cartId: cart.id,
@@ -837,21 +885,164 @@ export async function allocateCapacitorsWithSharing(
     }
   }
   
-  // PASSO 3: Criar novos carrinhos para o saldo
-  if (remainingCapacitors > 0) {
-    console.log(`🔍 [SHARED] Passo 3: Criando novos carrinhos para ${remainingCapacitors} capacitores restantes...`);
+  // ✅ CORREÇÃO: Registrar a nova OP nos slots compartilhados (autoclave_slot_items)
+  // Isso garante que a OP seja processada no mesmo ciclo de autoclave
+  for (const slotId of sharedSlotIds) {
+    const quantityInSlot = allocations
+      .filter(a => a.slotId === slotId && a.isShared)
+      .reduce((sum, a) => sum + a.quantity, 0);
     
-    // Calcular quantos carrinhos novos precisamos
-    const capacitorsPerCart = 6; // Padrão: 6 capacitores/carrinho
+    if (quantityInSlot > 0) {
+      console.log(`  📝 Registrando OP ${productionOrderId} no slot ${slotId} (${quantityInSlot} capacitores)`);
+      
+      // Verificar se já existe registro para esta OP neste slot
+      const { data: existing } = await supabase
+        .from('autoclave_slot_items')
+        .select('id, planned_quantity')
+        .eq('slot_id', slotId)
+        .eq('production_order_id', productionOrderId)
+        .single();
+      
+      if (existing) {
+        // Atualizar quantidade existente
+        await supabase
+          .from('autoclave_slot_items')
+          .update({ planned_quantity: existing.planned_quantity + quantityInSlot })
+          .eq('id', existing.id);
+        console.log(`    ✅ Atualizado registro existente`);
+      } else {
+        // Criar novo registro
+        await supabase
+          .from('autoclave_slot_items')
+          .insert({
+            slot_id: slotId,
+            production_order_id: productionOrderId,
+            planned_quantity: quantityInSlot,
+            rail_allocation: []
+          });
+        console.log(`    ✅ Criado novo registro no slot`);
+      }
+    }
+  }
+  
+  // PASSO 3: Tentar encaixar em slots EXISTENTES (empilhamento vertical)
+  if (remainingCapacitors > 0) {
+    console.log(`🔍 [SHARED] Passo 3: Tentando encaixar ${remainingCapacitors} capacitores em slots existentes...`);
+    
+    // ✅ SINCRONIZADO: Usar piecesPerCart do load (calculado baseado em boxDepth)
+    const capacitorsPerCart = load.piecesPerCart || 10;
+    console.log(`  📐 Usando ${capacitorsPerCart} capacitores por carrinho (sincronizado com calculateLoad)`);
     const newCartsNeeded = Math.ceil(remainingCapacitors / capacitorsPerCart);
     
     // Buscar slot disponível dentro da janela
     const targetDate = deadlineLatest || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const earliestStart = deadlineEarliest || new Date();
     
+    // ✅ NOVO: Buscar slots existentes com espaço vertical disponível
+    const { data: existingSlots } = await supabase
+      .from('autoclave_slots')
+      .select(`
+        *,
+        items:autoclave_slot_items(production_order_id, planned_quantity)
+      `)
+      .eq('cycle_type', cycleType)
+      .eq('status', 'planned')
+      .gte('end_time', earliestStart.toISOString())
+      .lte('end_time', targetDate.toISOString())
+      .order('end_time', { ascending: false });
+    
+    console.log(`  📊 Encontrados ${existingSlots?.length || 0} slots existentes no período`);
+    
+    let slotsUsed: { slotId: string; cartsAllocated: number; endTime: string }[] = [];
+    let cartsToAllocate = newCartsNeeded;
+    
+    if (existingSlots && existingSlots.length > 0) {
+      // Buscar máquinas
+      const { data: machinesData } = await supabase
+        .from('machines')
+        .select('*')
+        .ilike('type', '%autoclave%')
+        .eq('status', 'available');
+      
+      const machines = machinesData as any[] || [];
+      
+      for (const slot of existingSlots) {
+        if (cartsToAllocate <= 0) break;
+        
+        const machine = machines.find(m => m.id === slot.machine_id);
+        if (!machine || !machine.configuration) continue;
+        
+        // Montar lista de itens já alocados no slot
+        const currentItems: { id: string, quantityCarts: number, cartHeight: number }[] = [];
+        
+        if (slot.items && slot.items.length > 0) {
+          const itemIds = slot.items.map((i: any) => i.production_order_id);
+          
+          const { data: orders } = await supabase
+            .from('production_orders')
+            .select(`id, quantity_pieces, projects (winding_specs)`)
+            .in('id', itemIds);
+          
+          if (orders) {
+            for (const order of orders) {
+              const projectData: any = order.projects;
+              const projectObj = Array.isArray(projectData) ? projectData[0] : projectData;
+              
+              const mockProject: CreateProjectDTO = {
+                pi_number: 'mock', item: 'mock', customer_name: 'mock',
+                model: 'mock', total_coils: 0, start_date: '',
+                winding_specs: projectObj?.winding_specs,
+                quantity_pieces: order.quantity_pieces
+              };
+              
+              const l = calculateLoad(mockProject);
+              const existingItem = slot.items.find((i: any) => i.production_order_id === order.id);
+              if (!existingItem) continue;
+              
+              const piecesPerCart = l.piecesPerCart || 10;
+              const itemCarts = Math.ceil(existingItem.planned_quantity / piecesPerCart);
+              
+              currentItems.push({ id: order.id, quantityCarts: itemCarts, cartHeight: l.maxHeight });
+            }
+          }
+        }
+        
+        // Tentar adicionar os novos carrinhos ao slot existente
+        currentItems.push({
+          id: productionOrderId,
+          quantityCarts: cartsToAllocate,
+          cartHeight: load.maxHeight
+        });
+        
+        const fit = optimizeSlot(machine.configuration, currentItems);
+        
+        if (fit) {
+          // Contar quantos carrinhos da nova OP cabem
+          const myFit = fit.filter(f => f.itemId === productionOrderId);
+          const cartsFitted = myFit.length;
+          
+          if (cartsFitted > 0) {
+            console.log(`  ✅ Encaixam ${cartsFitted} carrinhos no slot existente ${slot.id} (${machine.name})`);
+            slotsUsed.push({
+              slotId: slot.id,
+              cartsAllocated: cartsFitted,
+              endTime: slot.end_time
+            });
+            cartsToAllocate -= cartsFitted;
+          }
+        }
+      }
+    }
+    
+    // Se ainda sobrarem carrinhos, criar novo slot
+    let slotResult: any = null;
+    
+    if (cartsToAllocate > 0) {
+      console.log(`🔍 [SHARED] Passo 4: Criando novo slot para ${cartsToAllocate} carrinhos restantes...`);
+      
     try {
-      const slotResult = await findBestSlot(
-        { ...load, carts: newCartsNeeded },
+      slotResult = await findBestSlot(
+        { ...load, carts: cartsToAllocate },
         cycleType,
         targetDate,
         productionOrderId,
@@ -859,9 +1050,13 @@ export async function allocateCapacitorsWithSharing(
       );
       
       // Criar carrinhos nos slots alocados
+      // ✅ Rastrear slots usados para novos carrinhos (para registrar em autoclave_slot_items)
+      const newSlotQuantities: Map<string, number> = new Map();
+      
       for (const slotAlloc of slotResult.allocations) {
         const cartsInThisSlot = slotAlloc.carts;
         let capacitorsInSlot = Math.min(remainingCapacitors, cartsInThisSlot * capacitorsPerCart);
+        let slotQuantityAllocated = 0;
         
         // Criar cada carrinho
         for (let i = 0; i < cartsInThisSlot && remainingCapacitors > 0; i++) {
@@ -885,6 +1080,7 @@ export async function allocateCapacitorsWithSharing(
           );
           
           remainingCapacitors -= capacitorsInCart;
+          slotQuantityAllocated += capacitorsInCart;
           
           allocations.push({
             cartId: newCart.id,
@@ -897,12 +1093,122 @@ export async function allocateCapacitorsWithSharing(
           
           console.log(`  ✅ Novo carrinho criado: ${newCart.id} com ${capacitorsInCart} capacitores`);
         }
+        
+        // Acumular quantidade por slot
+        if (slotQuantityAllocated > 0) {
+          const current = newSlotQuantities.get(slotAlloc.slotId) || 0;
+          newSlotQuantities.set(slotAlloc.slotId, current + slotQuantityAllocated);
+        }
+      }
+      
+      // ✅ CORREÇÃO: Registrar a OP em autoclave_slot_items para os NOVOS carrinhos
+      // Isso garante que a OP apareça no grid de ocupação
+      for (const [slotId, quantity] of newSlotQuantities) {
+        console.log(`  📝 Registrando OP ${productionOrderId} no slot ${slotId} (${quantity} capacitores - novos carrinhos)`);
+        
+        // Verificar se já existe registro para esta OP neste slot
+        const { data: existing } = await supabase
+          .from('autoclave_slot_items')
+          .select('id, planned_quantity')
+          .eq('slot_id', slotId)
+          .eq('production_order_id', productionOrderId)
+          .single();
+        
+        if (existing) {
+          // Atualizar quantidade existente
+          await supabase
+            .from('autoclave_slot_items')
+            .update({ planned_quantity: existing.planned_quantity + quantity })
+            .eq('id', existing.id);
+          console.log(`    ✅ Atualizado registro existente no slot`);
+        } else {
+          // Criar novo registro
+          await supabase
+            .from('autoclave_slot_items')
+            .insert({
+              slot_id: slotId,
+              production_order_id: productionOrderId,
+              planned_quantity: quantity,
+              rail_allocation: []
+            });
+          console.log(`    ✅ Criado novo registro no slot`);
+        }
       }
     } catch (err) {
       console.error('❌ [SHARED] Erro ao criar novos carrinhos:', err);
       throw err;
     }
-  }
+    } // fim do if (cartsToAllocate > 0)
+    
+    // ✅ Criar carrinhos nos slots EXISTENTES que encaixaram
+    for (const slotUsed of slotsUsed) {
+      const capacitorsInSlot = Math.min(remainingCapacitors, slotUsed.cartsAllocated * capacitorsPerCart);
+      
+      for (let i = 0; i < slotUsed.cartsAllocated && remainingCapacitors > 0; i++) {
+        const capacitorsInCart = Math.min(capacitorsPerCart, remainingCapacitors);
+        
+        // Criar carrinho no slot existente
+        const newCart = await autoclaveCartService.createNewCart(
+          slotUsed.slotId,
+          load.heightGroup,
+          capacitorsPerCart,
+          i,
+          0
+        );
+        
+        await autoclaveCartService.addCapacitorsToCart(
+          newCart.id,
+          productionOrderId,
+          capacitorsInCart,
+          load.heightGroup
+        );
+        
+        remainingCapacitors -= capacitorsInCart;
+        
+        allocations.push({
+          cartId: newCart.id,
+          quantity: capacitorsInCart,
+          isNew: true,
+          isShared: false,
+          slotId: slotUsed.slotId,
+          slotEndTime: slotUsed.endTime
+        });
+        
+        console.log(`  ✅ Carrinho empilhado em slot existente: ${newCart.id} com ${capacitorsInCart} capacitores`);
+      }
+      
+      // Registrar em autoclave_slot_items
+      const quantityInSlot = allocations
+        .filter(a => a.slotId === slotUsed.slotId && a.isNew)
+        .reduce((sum, a) => sum + a.quantity, 0);
+      
+      if (quantityInSlot > 0) {
+        const { data: existing } = await supabase
+          .from('autoclave_slot_items')
+          .select('id, planned_quantity')
+          .eq('slot_id', slotUsed.slotId)
+          .eq('production_order_id', productionOrderId)
+          .single();
+        
+        if (existing) {
+          await supabase
+            .from('autoclave_slot_items')
+            .update({ planned_quantity: existing.planned_quantity + quantityInSlot })
+            .eq('id', existing.id);
+        } else {
+          await supabase
+            .from('autoclave_slot_items')
+            .insert({
+              slot_id: slotUsed.slotId,
+              production_order_id: productionOrderId,
+              planned_quantity: quantityInSlot,
+              rail_allocation: []
+            });
+        }
+        console.log(`  📝 Registrado em slot existente ${slotUsed.slotId}: ${quantityInSlot} capacitores`);
+      }
+    }
+  } // fim do if (remainingCapacitors > 0)
   
   // Calcular estatísticas
   const cartsUsed = allocations.length;

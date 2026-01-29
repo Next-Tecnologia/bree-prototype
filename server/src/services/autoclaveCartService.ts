@@ -138,8 +138,7 @@ export async function findIncompleteCarts(filters: CartSearchFilters): Promise<A
         status
       )
     `)
-    .eq('status', 'incomplete')
-    .lt('current_occupancy', 'max_capacity');
+    .eq('status', 'incomplete');
   
   // Filtrar por grupo de altura exato
   if (filters.heightGroup) {
@@ -160,9 +159,20 @@ export async function findIncompleteCarts(filters: CartSearchFilters): Promise<A
   
   // Transformar e filtrar por compatibilidade e janela
   const carts: AutoclaveCart[] = [];
+  const now = new Date();
   
   for (const cart of data) {
     const transformedCart = transformCart(cart);
+    
+    // ✅ VALIDAÇÃO TEMPORAL: Slot ainda não pode ter começado
+    // Não podemos adicionar capacitores a um carrinho cujo ciclo já começou/terminou
+    if (cart.slot?.start_time) {
+      const slotStartTime = new Date(cart.slot.start_time);
+      if (slotStartTime <= now) {
+        console.log(`🚫 Carrinho ${cart.id} ignorado: slot já começou em ${cart.slot.start_time}`);
+        continue;
+      }
+    }
     
     // Verificar compatibilidade de grupo (se minHeightGroup fornecido)
     if (filters.minHeightGroup) {
