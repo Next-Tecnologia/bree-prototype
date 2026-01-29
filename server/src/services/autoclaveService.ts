@@ -8,9 +8,12 @@ import {
   WindingSpecs,
   AutoclaveCycleType,
   AutoclaveSlot,
-  Machine
+  Machine,
+  CartAllocation,
+  AutoclaveCart
 } from '../types/index.js';
 import { supabase } from '../config/supabase.js';
+import * as autoclaveCartService from './autoclaveCartService.js';
 
 // Constants from PRD
 const CART_LENGTH = 1020; // mm
@@ -736,4 +739,230 @@ export async function reserveQuota(
       planned_quantity: quantity,
       rail_allocation: railAllocation 
     });
+}
+
+// ============================================
+// SISTEMA DE CARRINHOS COMPARTILHADOS (CP 4)
+// ============================================
+
+export interface SharedAllocationResult {
+  allocations: CartAllocation[];
+  totalAllocated: number;
+  cartsUsed: number;
+  sharedCarts: number;
+  newCarts: number;
+}
+
+/**
+ * Aloca capacitores com suporte a compartilhamento de carrinhos
+ * 
+ * Fluxo:
+ * 1. Buscar carrinhos INCOMPLETOS compatíveis (dentro da janela)
+ * 2. Preencher carrinhos existentes (compartilhamento)
+ * 3. Criar novos carrinhos para o saldo restante
+ * 
+ * @param productionOrderId - ID da OP
+ * @param load - Requisitos de carga (carts, heightGroup, maxHeight)
+ * @param cycleType - Tipo de ciclo (secagem/impregnacao)
+ * @param deadlineEarliest - Limite mínimo (não pode terminar ANTES)
+ * @param deadlineLatest - Limite máximo (não pode terminar DEPOIS)
+ * @param totalCapacitors - Quantidade total de capacitores a alocar
+ */
+export async function allocateCapacitorsWithSharing(
+  productionOrderId: string,
+  load: LoadRequirement,
+  cycleType: AutoclaveCycleType,
+  deadlineEarliest: Date | null,
+  deadlineLatest: Date | null,
+  totalCapacitors: number
+): Promise<SharedAllocationResult> {
+  console.log('🚀 [SHARED] Iniciando alocação com compartilhamento:');
+  console.log(`  - OP: ${productionOrderId}`);
+  console.log(`  - Capacitores: ${totalCapacitors}`);
+  console.log(`  - Grupo: ${load.heightGroup}`);
+  console.log(`  - Janela: ${deadlineEarliest?.toISOString()} → ${deadlineLatest?.toISOString()}`);
+  
+  let remainingCapacitors = totalCapacitors;
+  const allocations: CartAllocation[] = [];
+  
+  // PASSO 1: Buscar carrinhos INCOMPLETOS compatíveis
+  console.log('🔍 [SHARED] Passo 1: Buscando carrinhos incompletos...');
+  
+  const incompleteCarts = await autoclaveCartService.findIncompleteCarts({
+    minHeightGroup: load.heightGroup,
+    status: 'incomplete',
+    deadlineEarliest: deadlineEarliest || undefined,
+    deadlineLatest: deadlineLatest || undefined,
+    excludeBlocked: true
+  });
+  
+  console.log(`  ✅ Encontrados ${incompleteCarts.length} carrinhos compatíveis`);
+  
+  // PASSO 2: Preencher carrinhos existentes
+  console.log('🔍 [SHARED] Passo 2: Preenchendo carrinhos existentes...');
+  
+  for (const cart of incompleteCarts) {
+    if (remainingCapacitors <= 0) break;
+    
+    const availableSpace = cart.maxCapacity - cart.currentOccupancy;
+    const toAllocate = Math.min(availableSpace, remainingCapacitors);
+    
+    if (toAllocate > 0) {
+      console.log(`  ➕ Alocando ${toAllocate} capacitores no carrinho ${cart.id} (ocupação: ${cart.currentOccupancy}/${cart.maxCapacity})`);
+      
+      try {
+        await autoclaveCartService.addCapacitorsToCart(
+          cart.id,
+          productionOrderId,
+          toAllocate,
+          load.heightGroup
+        );
+        
+        remainingCapacitors -= toAllocate;
+        
+        allocations.push({
+          cartId: cart.id,
+          quantity: toAllocate,
+          isNew: false,
+          isShared: true,
+          slotId: cart.slotId,
+          slotEndTime: cart.slot?.endTime
+        });
+        
+        console.log(`  ✅ Compartilhamento realizado! Restam ${remainingCapacitors} capacitores`);
+      } catch (err) {
+        console.error(`  ❌ Erro ao alocar no carrinho ${cart.id}:`, err);
+        // Continuar para próximo carrinho
+      }
+    }
+  }
+  
+  // PASSO 3: Criar novos carrinhos para o saldo
+  if (remainingCapacitors > 0) {
+    console.log(`🔍 [SHARED] Passo 3: Criando novos carrinhos para ${remainingCapacitors} capacitores restantes...`);
+    
+    // Calcular quantos carrinhos novos precisamos
+    const capacitorsPerCart = 6; // Padrão: 6 capacitores/carrinho
+    const newCartsNeeded = Math.ceil(remainingCapacitors / capacitorsPerCart);
+    
+    // Buscar slot disponível dentro da janela
+    const targetDate = deadlineLatest || new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+    const earliestStart = deadlineEarliest || new Date();
+    
+    try {
+      const slotResult = await findBestSlot(
+        { ...load, carts: newCartsNeeded },
+        cycleType,
+        targetDate,
+        productionOrderId,
+        earliestStart
+      );
+      
+      // Criar carrinhos nos slots alocados
+      for (const slotAlloc of slotResult.allocations) {
+        const cartsInThisSlot = slotAlloc.carts;
+        let capacitorsInSlot = Math.min(remainingCapacitors, cartsInThisSlot * capacitorsPerCart);
+        
+        // Criar cada carrinho
+        for (let i = 0; i < cartsInThisSlot && remainingCapacitors > 0; i++) {
+          const capacitorsInCart = Math.min(capacitorsPerCart, remainingCapacitors);
+          
+          // Criar carrinho
+          const newCart = await autoclaveCartService.createNewCart(
+            slotAlloc.slotId,
+            load.heightGroup,
+            capacitorsPerCart,
+            i, // railPosition
+            0  // cartPosition
+          );
+          
+          // Adicionar capacitores ao carrinho
+          await autoclaveCartService.addCapacitorsToCart(
+            newCart.id,
+            productionOrderId,
+            capacitorsInCart,
+            load.heightGroup
+          );
+          
+          remainingCapacitors -= capacitorsInCart;
+          
+          allocations.push({
+            cartId: newCart.id,
+            quantity: capacitorsInCart,
+            isNew: true,
+            isShared: false,
+            slotId: slotAlloc.slotId,
+            slotEndTime: slotAlloc.endTime
+          });
+          
+          console.log(`  ✅ Novo carrinho criado: ${newCart.id} com ${capacitorsInCart} capacitores`);
+        }
+      }
+    } catch (err) {
+      console.error('❌ [SHARED] Erro ao criar novos carrinhos:', err);
+      throw err;
+    }
+  }
+  
+  // Calcular estatísticas
+  const cartsUsed = allocations.length;
+  const sharedCarts = allocations.filter(a => a.isShared).length;
+  const newCarts = allocations.filter(a => a.isNew).length;
+  
+  console.log('📊 [SHARED] Resultado da alocação:');
+  console.log(`  - Total alocado: ${totalCapacitors - remainingCapacitors} capacitores`);
+  console.log(`  - Carrinhos usados: ${cartsUsed}`);
+  console.log(`  - Carrinhos compartilhados: ${sharedCarts}`);
+  console.log(`  - Carrinhos novos: ${newCarts}`);
+  
+  if (remainingCapacitors > 0) {
+    console.warn(`  ⚠️ ${remainingCapacitors} capacitores NÃO foram alocados!`);
+  }
+  
+  return {
+    allocations,
+    totalAllocated: totalCapacitors - remainingCapacitors,
+    cartsUsed,
+    sharedCarts,
+    newCarts
+  };
+}
+
+/**
+ * Busca o melhor slot DENTRO da janela de produção
+ * Prioriza: 1. Dentro da janela, 2. JIT (mais perto do deadline_latest)
+ */
+export async function findBestSlotWithWindow(
+  load: LoadRequirement,
+  cycleType: AutoclaveCycleType,
+  deadlineEarliest: Date,
+  deadlineLatest: Date,
+  productionOrderId: string
+): Promise<ScheduleResult> {
+  console.log('🎯 [WINDOW] Buscando slot dentro da janela:');
+  console.log(`  - Janela: ${deadlineEarliest.toISOString()} → ${deadlineLatest.toISOString()}`);
+  
+  // Usar deadlineLatest como target (JIT)
+  const result = await findBestSlot(
+    load,
+    cycleType,
+    deadlineLatest,
+    productionOrderId,
+    deadlineEarliest
+  );
+  
+  // Verificar se o slot está dentro da janela
+  for (const alloc of result.allocations) {
+    const slotEnd = new Date(alloc.endTime);
+    
+    if (slotEnd < deadlineEarliest) {
+      console.warn(`⚠️ [WINDOW] Slot ${alloc.slotId} termina ANTES da janela!`);
+    } else if (slotEnd > deadlineLatest) {
+      console.warn(`⚠️ [WINDOW] Slot ${alloc.slotId} termina DEPOIS da janela!`);
+    } else {
+      console.log(`✅ [WINDOW] Slot ${alloc.slotId} está DENTRO da janela`);
+    }
+  }
+  
+  return result;
 }

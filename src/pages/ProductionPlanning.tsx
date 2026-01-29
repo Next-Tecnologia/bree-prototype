@@ -484,10 +484,59 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
                                     const completedCapacitors = Math.floor(producedCoils / coilsPerCap);
                                     const capProgress = op.quantityPieces > 0 ? (completedCapacitors / op.quantityPieces) * 100 : 0;
                                     
+                                    // ✅ NOVO: Calcular prioridade e status da janela
+                                    const extendedOp = op as any; // Para acessar campos novos
+                                    const deadlineLatest = extendedOp.deadlineLatest ? new Date(extendedOp.deadlineLatest) : null;
+                                    const deadlineEarliest = extendedOp.deadlineEarliest ? new Date(extendedOp.deadlineEarliest) : null;
+                                    const schedulingPriority = extendedOp.schedulingPriority || 0;
+                                    
+                                    // Calcular dias até deadline
+                                    const now = new Date();
+                                    const daysToDeadline = deadlineLatest 
+                                      ? Math.floor((deadlineLatest.getTime() - now.getTime()) / (24 * 60 * 60 * 1000))
+                                      : null;
+                                    
+                                    // Determinar status de urgência
+                                    let urgencyStatus: 'normal' | 'warning' | 'critical' | 'overdue' = 'normal';
+                                    let urgencyColor = 'bg-gray-500';
+                                    let urgencyBorder = 'border-[#333]';
+                                    
+                                    if (daysToDeadline !== null) {
+                                      if (daysToDeadline < 0) {
+                                        urgencyStatus = 'overdue';
+                                        urgencyColor = 'bg-red-500';
+                                        urgencyBorder = 'border-red-500';
+                                      } else if (daysToDeadline < 2) {
+                                        urgencyStatus = 'critical';
+                                        urgencyColor = 'bg-orange-500';
+                                        urgencyBorder = 'border-orange-500';
+                                      } else if (daysToDeadline < 5) {
+                                        urgencyStatus = 'warning';
+                                        urgencyColor = 'bg-yellow-500';
+                                        urgencyBorder = 'border-yellow-500';
+                                      }
+                                    }
+                                    
                                     return (
-                                      <div key={op.id} className="bg-[#111] p-3 rounded border border-[#333] hover:border-[#444] transition-colors">
+                                      <div key={op.id} className={`bg-[#111] p-3 rounded border ${urgencyBorder} hover:border-[#444] transition-colors relative`}>
+                                        {/* Indicador de Urgência */}
+                                        {urgencyStatus !== 'normal' && (
+                                          <div className={`absolute top-0 right-0 w-2 h-2 rounded-full ${urgencyColor} animate-pulse`} 
+                                               title={urgencyStatus === 'overdue' ? 'ATRASADO!' : 
+                                                      urgencyStatus === 'critical' ? 'CRÍTICO - Menos de 2 dias!' : 
+                                                      'ATENÇÃO - Menos de 5 dias!'} />
+                                        )}
+                                        
                                         <div className="flex justify-between items-start mb-2">
-                                          <span className="font-mono text-xs text-[#00ff88] font-bold">{op.orderNumber}</span>
+                                          <div className="flex items-center gap-2">
+                                            <span className="font-mono text-xs text-[#00ff88] font-bold">{op.orderNumber}</span>
+                                            {/* Badge de Prioridade */}
+                                            {schedulingPriority > 1500 && (
+                                              <span className="text-[8px] px-1 py-0.5 rounded bg-red-500 text-white font-bold animate-pulse">
+                                                URGENTE
+                                              </span>
+                                            )}
+                                          </div>
                                           <span className={`text-[10px] px-2 py-0.5 rounded ${
                                             op.status === 'completed' ? 'bg-green-500/20 text-green-400' :
                                             op.status === 'in-progress' ? 'bg-blue-500/20 text-blue-400' :
@@ -506,11 +555,53 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
                                           </div>
                                           {op.dueDate && (
                                             <div className="flex justify-between">
-                                              <span>Entrega:</span>
+                                              <span>Entrega Cliente:</span>
                                               <span className="text-white">{new Date(op.dueDate).toLocaleDateString('pt-BR')}</span>
                                             </div>
                                           )}
                                         </div>
+                                        
+                                        {/* ✅ NOVO: Janela de Produção */}
+                                        {deadlineLatest && deadlineEarliest && (
+                                          <div className="mt-2 p-2 bg-[#0a0a0a] rounded border border-[#222]">
+                                            <div className="text-[10px] text-[#666] mb-1 font-bold uppercase">
+                                              Janela de Produção
+                                            </div>
+                                            <div className="flex items-center gap-2 text-[10px]">
+                                              <span className="text-[#888]">De:</span>
+                                              <span className="text-emerald-400 font-mono">
+                                                {deadlineEarliest.toLocaleDateString('pt-BR')}
+                                              </span>
+                                              <span className="text-[#444]">→</span>
+                                              <span className="text-[#888]">Até:</span>
+                                              <span className={`font-mono ${
+                                                urgencyStatus === 'overdue' ? 'text-red-400' :
+                                                urgencyStatus === 'critical' ? 'text-orange-400' :
+                                                urgencyStatus === 'warning' ? 'text-yellow-400' :
+                                                'text-blue-400'
+                                              }`}>
+                                                {deadlineLatest.toLocaleDateString('pt-BR')}
+                                              </span>
+                                            </div>
+                                            
+                                            {/* Indicador de dias restantes */}
+                                            {daysToDeadline !== null && (
+                                              <div className={`mt-1 text-[10px] font-bold ${
+                                                urgencyStatus === 'overdue' ? 'text-red-400' :
+                                                urgencyStatus === 'critical' ? 'text-orange-400' :
+                                                urgencyStatus === 'warning' ? 'text-yellow-400' :
+                                                'text-[#666]'
+                                              }`}>
+                                                {daysToDeadline < 0 
+                                                  ? `⚠️ ATRASADO: ${Math.abs(daysToDeadline)} dias!`
+                                                  : daysToDeadline === 0
+                                                  ? '⏰ HOJE É O DEADLINE!'
+                                                  : `⏳ ${daysToDeadline} dias restantes`
+                                                }
+                                              </div>
+                                            )}
+                                          </div>
+                                        )}
 
                                         {/* Barra de Progresso - Bobinas */}
                                         <div className="mt-3">

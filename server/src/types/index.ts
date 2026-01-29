@@ -12,6 +12,23 @@ export type AlertType = 'bottleneck' | 'delay' | 'quality' | 'maintenance' | 'es
 export type BatchStatus = 'in-progress' | 'completed';
 export type AutoclaveCycleType = 'secagem' | 'impregnacao';
 export type AutoclaveSlotStatus = 'planned' | 'locked' | 'active' | 'completed';
+export type AutoclaveCartStatus = 'complete' | 'incomplete' | 'blocked';
+
+// ============================================
+// CONFIGURAÇÃO DE JANELA DE PRODUÇÃO
+// ============================================
+
+export interface ProductionWindowConfig {
+  deadlineLatestDays: number;    // Dias antes da due_date para deadline máximo (padrão: 5)
+  deadlineEarliestDays: number;  // Dias antes da due_date para deadline mínimo (padrão: 20)
+  windowDays: number;            // Tamanho da janela em dias (padrão: 15)
+}
+
+export interface ProductionWindow {
+  dueDateOp: Date;           // Data acordada com cliente
+  deadlineEarliest: Date;    // Limite mínimo (não pode terminar ANTES)
+  deadlineLatest: Date;      // Limite máximo (não pode terminar DEPOIS)
+}
 
 // ============================================
 // INTERFACES DE BANCO DE DADOS
@@ -384,6 +401,59 @@ export interface AutoclaveSlotItem {
   railAllocation: RailAllocation;
   createdAt: string;
   updatedAt: string;
+}
+
+// ============================================
+// CARRINHOS DE AUTOCLAVE (NOVO SISTEMA)
+// ============================================
+
+export interface AutoclaveCart {
+  id: string;
+  slotId: string;
+  heightGroup: string;
+  maxCapacity: number;
+  currentOccupancy: number;
+  status: AutoclaveCartStatus;
+  isShared: boolean;
+  railPosition?: number;
+  cartPosition?: number;
+  createdAt: string;
+  updatedAt: string;
+  // Relacionamentos
+  slot?: AutoclaveSlot;
+  items?: AutoclaveCartItem[];
+}
+
+export interface AutoclaveCartItem {
+  id: string;
+  cartId: string;
+  productionOrderId: string;
+  quantity: number;
+  positionStart: number;
+  positionEnd: number;
+  heightGroup: string;
+  allocatedAt: string;
+  // Relacionamentos
+  cart?: AutoclaveCart;
+  productionOrder?: ProductionOrder;
+}
+
+export interface CartAllocation {
+  cartId: string;
+  quantity: number;
+  isNew: boolean;
+  isShared: boolean;
+  slotId?: string;
+  slotEndTime?: string;
+}
+
+export interface CartSearchFilters {
+  heightGroup?: string;
+  minHeightGroup?: string;  // Para compatibilidade (carrinho >= capacitor)
+  status?: AutoclaveCartStatus;
+  deadlineEarliest?: Date;
+  deadlineLatest?: Date;
+  excludeBlocked?: boolean;
 }
 
 export interface CoilProduction {

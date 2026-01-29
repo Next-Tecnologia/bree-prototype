@@ -8,13 +8,133 @@
  */
 
 import { supabase } from '../config/supabase.js';
-import { APIProductionOrder, CreateProductionOrderDTO } from '../types/index.js';
+import { APIProductionOrder, CreateProductionOrderDTO, ProductionWindowConfig } from '../types/index.js';
 import * as advancedSchedulingService from './advancedSchedulingService.js';
+
+// ============================================
+// CONFIGURAÇÃO DE JANELA DE PRODUÇÃO
+// ============================================
+
+/**
+ * Busca a configuração global de janela de produção
+ */
+export async function getProductionWindowConfig(): Promise<ProductionWindowConfig> {
+  const { data, error } = await supabase
+    .from('system_settings')
+    .select('value')
+    .eq('key', 'production_window')
+    .single();
+
+  if (error || !data) {
+    // Retorna valores padrão se não encontrar configuração
+    console.warn('⚠️ Configuração production_window não encontrada, usando padrões');
+    return {
+      deadlineLatestDays: 5,
+      deadlineEarliestDays: 20,
+      windowDays: 15
+    };
+  }
+
+  return data.value as ProductionWindowConfig;
+}
+
+/**
+ * Calcula a janela de produção baseada na due_date
+ * 
+ * @param dueDateOp - Data acordada com cliente
+ * @returns Objeto com deadline_earliest e deadline_latest
+ */
+export async function calculateProductionWindow(dueDateOp: Date): Promise<{
+  deadlineEarliest: Date;
+  deadlineLatest: Date;
+}> {
+  const config = await getProductionWindowConfig();
+  
+  const deadlineLatest = new Date(dueDateOp);
+  deadlineLatest.setDate(deadlineLatest.getDate() - config.deadlineLatestDays);
+  
+  const deadlineEarliest = new Date(dueDateOp);
+  deadlineEarliest.setDate(deadlineEarliest.getDate() - config.deadlineEarliestDays);
+  
+  console.log('📅 [JANELA] Cálculo de janela de produção:');
+  console.log(`  - due_date_op: ${dueDateOp.toISOString()}`);
+  console.log(`  - deadline_latest: ${deadlineLatest.toISOString()} (due_date - ${config.deadlineLatestDays} dias)`);
+  console.log(`  - deadline_earliest: ${deadlineEarliest.toISOString()} (due_date - ${config.deadlineEarliestDays} dias)`);
+  console.log(`  - Janela: ${config.windowDays} dias`);
+  
+  return { deadlineEarliest, deadlineLatest };
+}
+
+/**
+ * Calcula a prioridade dinâmica de agendamento baseada no deadline
+ * 
+ * Fórmula:
+ * - Base: 1000 - diasAtéDeadline
+ * - +500 se < 5 dias (crítico)
+ * - +1000 se < 2 dias (urgente)
+ * - +2000 se < 0 dias (atrasado)
+ * 
+ * @param deadlineLatest - Data limite para término
+ * @returns Prioridade numérica (maior = mais urgente)
+ */
+export function calculateSchedulingPriority(deadlineLatest: Date): number {
+  const now = new Date();
+  const daysToDeadline = Math.floor(
+    (deadlineLatest.getTime() - now.getTime()) / (24 * 60 * 60 * 1000)
+  );
+  
+  let priority = 1000 - daysToDeadline;
+  
+  if (daysToDeadline < 5) priority += 500;   // Crítico
+  if (daysToDeadline < 2) priority += 1000;  // Urgente
+  if (daysToDeadline < 0) priority += 2000;  // Atrasado!
+  
+  console.log(`📊 [PRIORIDADE] Dias até deadline: ${daysToDeadline}, Prioridade: ${priority}`);
+  
+  return Math.max(0, priority);
+}
+
+/**
+ * Atualiza a prioridade de todas as OPs ativas
+ * (Pode ser chamado periodicamente via cron)
+ */
+export async function updateAllPriorities(): Promise<number> {
+  const { data: orders, error } = await supabase
+    .from('production_orders')
+    .select('id, deadline_latest')
+    .in('status', ['planned', 'released', 'in-progress'])
+    .not('deadline_latest', 'is', null);
+
+  if (error || !orders) {
+    console.error('Erro ao buscar OPs para atualização de prioridade:', error);
+    return 0;
+  }
+
+  let updated = 0;
+  for (const order of orders) {
+    const priority = calculateSchedulingPriority(new Date(order.deadline_latest));
+    
+    await supabase
+      .from('production_orders')
+      .update({ scheduling_priority: priority })
+      .eq('id', order.id);
+    
+    updated++;
+  }
+
+  console.log(`✅ Prioridades atualizadas para ${updated} OPs`);
+  return updated;
+}
 
 /**
  * Transforma snake_case para camelCase
  */
-function transformOrder(order: any): APIProductionOrder {
+function transformOrder(order: any): APIProductionOrder & {
+  dueDateOp?: string;
+  deadlineEarliest?: string;
+  deadlineLatest?: string;
+  schedulingPriority?: number;
+} {
   return {
     id: order.id,
     projectId: order.project_id,
@@ -28,6 +148,11 @@ function transformOrder(order: any): APIProductionOrder {
     notes: order.notes,
     createdAt: order.created_at,
     updatedAt: order.updated_at,
+    // Novos campos de janela de produção
+    dueDateOp: order.due_date_op,
+    deadlineEarliest: order.deadline_earliest,
+    deadlineLatest: order.deadline_latest,
+    schedulingPriority: order.scheduling_priority,
     project: order.projects ? {
       piNumber: order.projects.pi_number,
       item: order.projects.item,
@@ -65,7 +190,29 @@ export async function createOrder(data: CreateProductionOrderDTO): Promise<APIPr
   const sequence = (count || 0) + 1;
   const orderNumber = `OP-${project.pi_number}-${project.item}-${String(sequence).padStart(2, '0')}`;
 
-  // 3. Criar a OP
+  // 3. Calcular janela de produção se dueDate foi fornecida
+  let dueDateOp: string | null = null;
+  let deadlineEarliest: string | null = null;
+  let deadlineLatest: string | null = null;
+  let schedulingPriority = 0;
+
+  if (data.dueDate) {
+    const dueDate = new Date(data.dueDate);
+    dueDateOp = dueDate.toISOString();
+    
+    const window = await calculateProductionWindow(dueDate);
+    deadlineEarliest = window.deadlineEarliest.toISOString();
+    deadlineLatest = window.deadlineLatest.toISOString();
+    schedulingPriority = calculateSchedulingPriority(window.deadlineLatest);
+    
+    console.log(`📅 [OP ${orderNumber}] Janela de produção calculada:`);
+    console.log(`  - due_date_op: ${dueDateOp}`);
+    console.log(`  - deadline_earliest: ${deadlineEarliest}`);
+    console.log(`  - deadline_latest: ${deadlineLatest}`);
+    console.log(`  - scheduling_priority: ${schedulingPriority}`);
+  }
+
+  // 4. Criar a OP
   const { data: order, error } = await supabase
     .from('production_orders')
     .insert({
@@ -74,6 +221,10 @@ export async function createOrder(data: CreateProductionOrderDTO): Promise<APIPr
       quantity_pieces: data.quantityPieces,
       status: 'planned',
       due_date: data.dueDate,
+      due_date_op: dueDateOp,
+      deadline_earliest: deadlineEarliest,
+      deadline_latest: deadlineLatest,
+      scheduling_priority: schedulingPriority,
       priority: data.priority || 'medium',
       notes: data.notes
     })
