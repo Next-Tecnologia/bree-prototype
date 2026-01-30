@@ -152,9 +152,15 @@ export function optimizeSlot(
   const config = machineConfig;
   const railPositions = config.railPositions || [];
   if (railPositions.length === 0) return null;
+  
+  // ✅ Altura máxima da autoclave (do teto)
+  const maxAutoclaveHeight = config.height || 2500;
 
+  // Ordenar por altura DECRESCENTE (carrinhos mais altos primeiro = melhor tetris)
   const sortedItems = [...items].sort((a, b) => b.cartHeight - a.cartHeight);
 
+  // Grid: [trilho][posição_no_trilho] = célula
+  // Cada célula rastreia ocupação E a altura do topo do carrinho
   const grid: SlotCell[][] = Array(railPositions.length).fill(null).map(() => 
     Array(CARTS_PER_RAIL).fill(null).map(() => ({ occupied: false, blocked: false, cartHeight: 0 }))
   );
@@ -164,18 +170,23 @@ export function optimizeSlot(
   for (const item of sortedItems) {
     let cartsRemaining = item.quantityCarts;
     
-    console.log(`🔧 [OPTIMIZE] Item ${item.id}: tentando alocar ${item.quantityCarts} carrinhos de ${item.cartHeight}mm`);
+    console.log(`🔧 [TETRIS] Item ${item.id}: alocando ${item.quantityCarts} carrinhos de ${item.cartHeight}mm`);
     
     while (cartsRemaining > 0) {
       let bestMove: { r: number, d: number, waste: number } | null = null;
       let minWaste = Number.MAX_VALUE;
-      
-      console.log(`🔧 [OPTIMIZE] Restam ${cartsRemaining} carrinhos para alocar`);
 
       for (let r = 0; r < railPositions.length; r++) {
-        // Calcular desperdício baseado em geometria (para best fit)
-        const cartTop = (railPositions[r] || 0) + item.cartHeight;
-        let nextRailHeight = Number.MAX_SAFE_INTEGER;
+        const railHeight = railPositions[r] || 0;
+        const cartTop = railHeight + item.cartHeight;
+        
+        // ✅ VALIDAÇÃO 1: Carrinho NÃO pode ultrapassar teto da autoclave
+        if (cartTop > maxAutoclaveHeight) {
+          continue; // Trilho muito alto para este carrinho
+        }
+        
+        // Calcular desperdício (espaço perdido até o próximo trilho acima)
+        let nextRailHeight = maxAutoclaveHeight; // Se não houver trilho acima, usar teto
         for (let j = r + 1; j < railPositions.length; j++) {
           const rh = railPositions[j];
           if (rh !== undefined && rh >= cartTop) {
@@ -183,7 +194,7 @@ export function optimizeSlot(
             break;
           }
         }
-        const waste = nextRailHeight === Number.MAX_SAFE_INTEGER ? 0 : nextRailHeight - cartTop;
+        const waste = nextRailHeight - cartTop;
         
         for (let d = 0; d < CARTS_PER_RAIL; d++) {
           const row = grid[r];
@@ -191,39 +202,49 @@ export function optimizeSlot(
           const cell = row[d];
           if (!cell) continue;
           
-          if (!cell.occupied && !cell.blocked) {
-            let collisionAbove = false;
-            let collisionBelow = false;
+          if (cell.occupied || cell.blocked) continue;
+          
+          // ✅ VALIDAÇÃO 2: Verificar colisão com carrinhos JÁ ALOCADOS na mesma coluna
+          let hasCollision = false;
+          
+          // Verificar carrinhos em trilhos ABAIXO (se o topo deles invade nosso espaço)
+          for (let k = r - 1; k >= 0; k--) {
+            const kRow = grid[k];
+            if (!kRow) continue;
+            const kCell = kRow[d];
+            if (!kCell || !kCell.occupied) continue;
             
-            // Verificar colisão com carrinhos ACIMA
+            const lowerRailHeight = railPositions[k] || 0;
+            const lowerCartTop = lowerRailHeight + kCell.cartHeight;
+            
+            // Se o topo do carrinho de baixo está ACIMA do nosso trilho = colisão
+            if (lowerCartTop > railHeight) {
+              hasCollision = true;
+              break;
+            }
+          }
+          
+          // Verificar carrinhos em trilhos ACIMA (se nosso topo invade o espaço deles)
+          if (!hasCollision) {
             for (let k = r + 1; k < railPositions.length; k++) {
-              if ((railPositions[k] || 0) < cartTop) {
-                 const kRow = grid[k];
-                 if (kRow && kRow[d] && kRow[d].occupied) {
-                   collisionAbove = true; 
-                   break;
-                 }
-              }
-            }
-            
-            // Verificar colisão com carrinhos ABAIXO
-            for (let k = r - 1; k >= 0; k--) {
               const kRow = grid[k];
-              if (kRow && kRow[d] && kRow[d].occupied) {
-                const lowerCartTop = (railPositions[k] || 0) + kRow[d].cartHeight;
-                if (lowerCartTop > (railPositions[r] || 0)) {
-                  collisionBelow = true;
-                  break;
-                }
+              if (!kRow) continue;
+              const kCell = kRow[d];
+              if (!kCell || !kCell.occupied) continue;
+              
+              const upperRailHeight = railPositions[k] || 0;
+              
+              // Se nosso topo está ACIMA do trilho superior que tem carrinho = colisão
+              if (cartTop > upperRailHeight) {
+                hasCollision = true;
+                break;
               }
             }
-            
-            if (!collisionAbove && !collisionBelow) {
-              if (waste < minWaste) {
-                minWaste = waste;
-                bestMove = { r, d, waste };
-              }
-            }
+          }
+          
+          if (!hasCollision && waste < minWaste) {
+            minWaste = waste;
+            bestMove = { r, d, waste };
           }
         }
       }
@@ -240,13 +261,17 @@ export function optimizeSlot(
             }
         }
         
+        // ✅ MARCAR BLOQUEIO: Trilhos que estão DENTRO do espaço do carrinho
         const cartTop = (railPositions[r] || 0) + item.cartHeight;
         for (let k = r + 1; k < railPositions.length; k++) {
-          if ((railPositions[k] || 0) < cartTop) {
+          const upperRailHeight = railPositions[k] || 0;
+          // ✅ CORREÇÃO: Só bloqueia se o trilho está ABAIXO do topo do carrinho
+          // (ou seja, está DENTRO do espaço ocupado pelo carrinho)
+          if (upperRailHeight < cartTop) {
              const blockRow = grid[k];
              if (blockRow) {
                  const blockCell = blockRow[d];
-                 if (blockCell) {
+                 if (blockCell && !blockCell.occupied) {
                      blockCell.blocked = true;
                  }
              }
@@ -255,12 +280,16 @@ export function optimizeSlot(
         
         finalAllocations.push({ railIndex: r, carts: 1, itemId: item.id });
         cartsRemaining--;
+        
+        console.log(`  ✅ Carrinho alocado: trilho ${r} (${railPositions[r]}mm), coluna ${d}, topo em ${(railPositions[r] || 0) + item.cartHeight}mm`);
       } else {
+        console.log(`  ❌ Não há espaço para mais carrinhos de ${item.cartHeight}mm`);
         return null;
       }
     }
   }
 
+  console.log(`🎯 [TETRIS] Alocação concluída: ${finalAllocations.length} carrinhos`);
   return finalAllocations;
 }
 
@@ -595,14 +624,15 @@ export async function findBestSlot(
     idealEnd.setDate(idealEnd.getDate() - bufferDays);
     const idealStart = new Date(idealEnd.getTime() - durationMinutes * 60000);
     
-    const { data: lastSlots } = await supabase
+    const { data: lastSlotsQuery1 } = await supabase
       .from('autoclave_slots')
       .select('end_time')
       .eq('machine_id', bestMachineId)
       .order('end_time', { ascending: false })
       .limit(1);
       
-    const lastSlotEndStr = lastSlots && lastSlots.length > 0 ? lastSlots[0].end_time : null;
+    const lastSlots1 = lastSlotsQuery1 || [];
+    const lastSlotEndStr = lastSlots1.length > 0 ? lastSlots1[0]?.end_time : null;
     const machineFreeTime = lastSlotEndStr ? new Date(lastSlotEndStr) : new Date();
     const now = new Date();
     const absoluteMinStart = new Date(Math.max(machineFreeTime.getTime(), now.getTime(), earliestStart.getTime()));
@@ -699,15 +729,16 @@ export async function findBestSlot(
   console.log('  - Fim ideal:', idealEnd.toISOString());
   
   // Verificar disponibilidade da máquina
-  const { data: lastSlots } = await supabase
+  const { data: lastSlotsQuery2 } = await supabase
     .from('autoclave_slots')
     .select('end_time')
     .eq('machine_id', bestMachineId)
     .order('end_time', { ascending: false })
     .limit(1);
     
-  const lastSlotEndStr = lastSlots && lastSlots.length > 0 ? lastSlots[0].end_time : null;
-  const machineFreeTime = lastSlotEndStr ? new Date(lastSlotEndStr) : new Date();
+  const lastSlots2 = lastSlotsQuery2 || [];
+  const lastSlotEndStr2 = lastSlots2.length > 0 ? lastSlots2[0]?.end_time : null;
+  const machineFreeTime = lastSlotEndStr2 ? new Date(lastSlotEndStr2) : new Date();
   
   const now = new Date();
   const absoluteMinStart = new Date(Math.max(machineFreeTime.getTime(), now.getTime(), earliestStart.getTime()));

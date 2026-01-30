@@ -364,6 +364,7 @@ export interface MachineConfiguration {
   standardTimeDrying?: number;
   standardTimeImpregnation?: number;
   bufferDays?: number;
+  height?: number; // Altura interna máxima da autoclave em mm
 }
 
 export interface Machine {
