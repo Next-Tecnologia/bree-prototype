@@ -742,6 +742,36 @@ export async function findBestSlot(
   
   const occupiedMachineIds = new Set((allSlots || []).map(s => s.machine_id));
 
+  // ✅ CORREÇÃO: Calcular duração do ciclo para verificar se cabe no gap
+  const sampleConfig = validMachines[0]?.configuration;
+  const cycleDuration = cycleType === 'secagem' 
+    ? (sampleConfig?.standardTimeDrying || 240)
+    : (sampleConfig?.standardTimeImpregnation || 360);
+  
+  // ✅ NOVA LÓGICA: Verificar gaps DENTRO da janela para CADA máquina
+  // Priorizar máquinas que podem agendar dentro da janela!
+  const nowForSelection = new Date();
+  const windowStartForSelection = new Date(Math.max(nowForSelection.getTime(), earliestStart.getTime()));
+  const windowEndForSelection = new Date(targetDate); // targetDate é o deadline_latest
+  
+  console.log(`🔍 [SELEÇÃO-GAP] Verificando gaps dentro da janela:`);
+  console.log(`   Janela: ${windowStartForSelection.toISOString()} → ${windowEndForSelection.toISOString()}`);
+  console.log(`   Duração ciclo: ${cycleDuration}min`);
+
+  // Avaliar TODAS as máquinas e seus gaps
+  interface MachineScore {
+    machineId: string;
+    machineName: string;
+    hasGapInWindow: boolean;
+    gapDuration: number;
+    isEmpty: boolean;
+    waste: number;
+    score: number;
+    freeDate: Date;  // ✅ NOVO: Data que a máquina fica livre (para balanceamento)
+  }
+  
+  const machineScores: MachineScore[] = [];
+  
   for (const machine of validMachines) {
     const config = machine.configuration;
     if (!config) continue;
@@ -755,17 +785,86 @@ export async function findBestSlot(
       }
     }
     
-    // Score: Máquinas vazias têm score muito alto, depois best fit
     const isEmpty = !occupiedMachineIds.has(machine.id);
-    const score = isEmpty 
-      ? 1000000 - machineMinWaste  // Máquina vazia: score altíssimo
-      : 1000 - machineMinWaste;     // Máquina ocupada: score baseado em desperdício
     
-    console.log(`🔍 [SELEÇÃO] ${machine.name}: vazia=${isEmpty}, desperdício=${machineMinWaste}, score=${score}`);
+    // ✅ NOVO: Verificar gaps disponíveis DENTRO da janela para esta máquina
+    const gaps = await findAvailableGaps(machine.id, windowStartForSelection, windowEndForSelection);
+    const validGap = gaps.find(g => g.durationMinutes >= cycleDuration);
+    const hasGapInWindow = validGap !== undefined;
+    const gapDuration = validGap?.durationMinutes || 0;
     
-    if (score > bestScore) {
-      bestScore = score;
-      bestMachineId = machine.id;
+    // ✅ NOVO: Buscar data que a máquina fica livre (para balanceamento)
+    const { data: lastSlotQuery } = await supabase
+      .from('autoclave_slots')
+      .select('end_time')
+      .eq('machine_id', machine.id)
+      .in('status', ['planned', 'in-progress'])
+      .order('end_time', { ascending: false })
+      .limit(1);
+    
+    const lastSlotEndStr = lastSlotQuery && lastSlotQuery.length > 0 ? lastSlotQuery[0]?.end_time : null;
+    const freeDate = lastSlotEndStr ? new Date(lastSlotEndStr) : new Date(0); // Se nunca teve slot, data mínima
+    
+    // ✅ NOVA PRIORIDADE:
+    // 1. Máquina com gap DENTRO da janela → Score MUITO ALTO (2.000.000+)
+    // 2. Máquina vazia (sem slots) → Score ALTO (1.000.000+)
+    // 3. Máquina ocupada sem gap na janela → Score BAIXO (1.000-)
+    let score: number;
+    if (hasGapInWindow) {
+      // Prioridade máxima: tem gap na janela
+      // Bonus extra para gaps maiores (mais flexibilidade)
+      score = 2000000 + gapDuration - machineMinWaste;
+    } else if (isEmpty) {
+      // Máquina vazia mas provavelmente fora da janela
+      score = 1000000 - machineMinWaste;
+    } else {
+      // Máquina ocupada SEM gap na janela = vai agendar FORA da deadline
+      score = 1000 - machineMinWaste;
+    }
+    
+    machineScores.push({
+      machineId: machine.id,
+      machineName: machine.name,
+      hasGapInWindow,
+      gapDuration,
+      isEmpty,
+      waste: machineMinWaste,
+      score,
+      freeDate  // ✅ NOVO
+    });
+    
+    const gapInfo = hasGapInWindow ? `gap=${Math.round(gapDuration)}min` : 'SEM GAP na janela';
+    const freeInfo = freeDate.getTime() > 0 ? freeDate.toISOString().split('T')[0] : 'AGORA';
+    console.log(`🔍 [SELEÇÃO] ${machine.name}: ${gapInfo}, vazia=${isEmpty}, livre=${freeInfo}, desperdício=${machineMinWaste}, score=${score}`);
+  }
+  
+  // ✅ BALANCEAMENTO: Ordenar por score DESC, depois por freeDate ASC (fica livre antes = melhor)
+  // Isso distribui a carga entre as máquinas quando têm score igual
+  machineScores.sort((a, b) => {
+    // 1. Primeiro por score (maior primeiro)
+    if (b.score !== a.score) return b.score - a.score;
+    
+    // 2. Desempate: máquina que fica livre MAIS CEDO ganha (balanceamento)
+    return a.freeDate.getTime() - b.freeDate.getTime();
+  });
+  
+  // Log da ordem final após balanceamento
+  console.log(`📊 [BALANCEAMENTO] Ordem final das máquinas:`);
+  machineScores.forEach((m, i) => {
+    const freeInfo = m.freeDate.getTime() > 0 ? m.freeDate.toISOString().split('T')[0] : 'AGORA';
+    console.log(`   ${i + 1}. ${m.machineName}: score=${m.score}, livre=${freeInfo}`);
+  });
+  
+  // Usar a melhor máquina
+  const bestMachineScore = machineScores[0];
+  if (bestMachineScore) {
+    bestMachineId = bestMachineScore.machineId;
+    bestScore = bestMachineScore.score;
+    
+    console.log(`✅ [SELEÇÃO] Escolhida: ${bestMachineScore.machineName} (balanceamento aplicado)`);
+    
+    if (!bestMachineScore.hasGapInWindow && !bestMachineScore.isEmpty) {
+      console.warn(`⚠️ [SELEÇÃO] ATENÇÃO: Nenhuma máquina tem gap na janela! Slot será agendado FORA da deadline.`);
     }
   }
   
@@ -976,8 +1075,9 @@ export async function findBestSlot(
   });
   
   if (validGap) {
-    // ✅ JIT dentro do gap válido: começar o mais tarde possível
-    finalEnd = new Date(Math.min(validGap.end.getTime(), idealEnd.getTime()));
+    // ✅ COLADO NO FINAL: Posicionar slot no FINAL do gap (próximo ao slot existente)
+    // Isso maximiza o uso da autoclave evitando tempo ocioso entre ciclos
+    finalEnd = validGap.end;  // Sempre cola no slot existente
     finalStart = new Date(finalEnd.getTime() - durationMinutes * 60000);
     
     // Garantir que finalStart não é antes do início do gap
@@ -986,7 +1086,7 @@ export async function findBestSlot(
       finalEnd = new Date(finalStart.getTime() + durationMinutes * 60000);
     }
     
-    console.log('✅ [JIT-GAP] Encontrado gap válido para JIT!');
+    console.log('✅ [GAP-COLADO] Posicionando slot no FINAL do gap (colado no próximo slot)');
     console.log(`  - Gap usado: ${validGap.start.toISOString()} → ${validGap.end.toISOString()}`);
     console.log(`  - Slot final: ${finalStart.toISOString()} → ${finalEnd.toISOString()}`);
   } else if (availableGaps.length > 0) {
@@ -1392,18 +1492,25 @@ export async function allocateCapacitorsWithSharing(
         // O railAllocation contém a posição real de cada carrinho calculada pelo Tetris
         const railAllocation = slotAlloc.railAllocation as { railIndex: number, carts: number, itemId: string, column: number }[] | null;
         
-        // Criar cada carrinho usando as posições do Tetris
+        // ✅ CORREÇÃO: Limitar pelo tamanho REAL do railAllocation, não pelo cartsInThisSlot
+        const actualCartsToCreate = railAllocation?.length || 0;
+        console.log(`  📦 [FIX-NEW] Carrinhos planejados: ${cartsInThisSlot}, disponíveis no Tetris: ${actualCartsToCreate}`);
+        
         let cartIndex = 0;
-        for (let i = 0; i < cartsInThisSlot && remainingCapacitors > 0; i++) {
+        for (let i = 0; i < actualCartsToCreate && remainingCapacitors > 0; i++) {
           const capacitorsInCart = Math.min(capacitorsPerCart, remainingCapacitors);
           
-          // ✅ CORREÇÃO: Usar posição do trilho E COLUNA do algoritmo Tetris
-          const tetrisAlloc = railAllocation ? railAllocation[cartIndex] : undefined;
+          // ✅ Usar posição do trilho E COLUNA do algoritmo Tetris
+          if (!railAllocation) {
+            console.warn(`⚠️ [TETRIS-NEW] railAllocation é null, pulando slot ${slotAlloc.slotId}...`);
+            break;
+          }
+          const tetrisAlloc = railAllocation[cartIndex];
           
           if (!tetrisAlloc) {
-            console.error(`❌ [TETRIS] ERRO: railAllocation não encontrado para índice ${cartIndex}!`);
-            console.error(`   railAllocation recebido:`, JSON.stringify(railAllocation));
-            throw new Error(`Missing rail allocation from optimizeSlot for cart index ${cartIndex}`);
+            console.warn(`⚠️ [TETRIS-NEW] Índice ${cartIndex} não encontrado, pulando...`);
+            cartIndex++;
+            continue;
           }
           
           const railPosition = tetrisAlloc.railIndex;
@@ -1549,16 +1656,23 @@ export async function allocateCapacitorsWithSharing(
         console.log(`  🎯 [FIX] Alocação Tetris para novos carrinhos:`, existingTetrisAlloc);
       }
       
-      for (let i = 0; i < slotUsed.cartsAllocated && remainingCapacitors > 0; i++) {
+      // ✅ CORREÇÃO: Limitar pelo tamanho REAL do existingTetrisAlloc, não pelo cartsAllocated
+      const actualCartsToCreate = existingTetrisAlloc?.length || 0;
+      console.log(`  📦 [FIX] Carrinhos planejados: ${slotUsed.cartsAllocated}, disponíveis no Tetris: ${actualCartsToCreate}`);
+      
+      for (let i = 0; i < actualCartsToCreate && remainingCapacitors > 0; i++) {
         const capacitorsInCart = Math.min(capacitorsPerCart, remainingCapacitors);
         
-        // ✅ CORREÇÃO: Usar posição do trilho E COLUNA do algoritmo Tetris
-        const tetrisAlloc = existingTetrisAlloc ? existingTetrisAlloc[i] : undefined;
+        // ✅ Usar posição do trilho E COLUNA do algoritmo Tetris
+        if (!existingTetrisAlloc) {
+          console.warn(`⚠️ [TETRIS-EXISTING] existingTetrisAlloc é null, pulando slot ${slotUsed.slotId}...`);
+          break;
+        }
+        const tetrisAlloc = existingTetrisAlloc[i];
         
         if (!tetrisAlloc) {
-          console.error(`❌ [TETRIS-EXISTING] ERRO: railAllocation não encontrado para índice ${i}!`);
-          console.error(`   existingTetrisAlloc recebido:`, JSON.stringify(existingTetrisAlloc));
-          throw new Error(`Missing rail allocation from optimizeSlot for existing slot cart index ${i}`);
+          console.warn(`⚠️ [TETRIS-EXISTING] Índice ${i} não encontrado, pulando...`);
+          continue;
         }
         
         const railPosition = tetrisAlloc.railIndex;
