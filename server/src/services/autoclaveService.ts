@@ -137,160 +137,273 @@ function checkFitOnRail(
   return nextRailHeight - cartTop;
 }
 
-interface SlotCell {
+// ============================================
+// ESTRUTURAS DO GRID 3D PARA EMPILHAMENTO
+// ============================================
+
+interface GridCell {
   occupied: boolean;
-  blocked: boolean; 
+  blocked: boolean;
+  blockedBy: string | null;  // Identificador de qual carrinho bloqueou
   cartHeight: number;
+  cartId: string | null;
 }
 
+interface AutoclaveGrid {
+  railPositions: number[];
+  maxHeight: number;
+  columns: number;  // CARTS_PER_RAIL = 3
+  cells: GridCell[][]; // [trilho][coluna]
+}
+
+/**
+ * Cria um grid vazio para uma autoclave
+ */
+function createEmptyGrid(machineConfig: MachineConfiguration): AutoclaveGrid {
+  const railPositions = machineConfig.railPositions || [];
+  const maxHeight = machineConfig.height || 3515; // Altura máxima padrão
+  
+  const cells: GridCell[][] = [];
+  for (let r = 0; r < railPositions.length; r++) {
+    cells[r] = [];
+    for (let c = 0; c < CARTS_PER_RAIL; c++) {
+      cells[r][c] = {
+        occupied: false,
+        blocked: false,
+        blockedBy: null,
+        cartHeight: 0,
+        cartId: null
+      };
+    }
+  }
+  
+  return {
+    railPositions,
+    maxHeight,
+    columns: CARTS_PER_RAIL,
+    cells
+  };
+}
+
+/**
+ * Verifica se um carrinho de altura X cabe em um trilho específico de uma coluna
+ * Considerando: teto, carrinhos existentes abaixo e acima
+ */
+function canPlaceCart(
+  grid: AutoclaveGrid,
+  column: number,
+  railIndex: number,
+  cartHeight: number
+): boolean {
+  const railHeight = grid.railPositions[railIndex];
+  if (railHeight === undefined) return false;
+  
+  const cartTop = railHeight + cartHeight;
+  
+  // 1. Verificar se ultrapassa o teto
+  if (cartTop > grid.maxHeight) {
+    return false;
+  }
+  
+  // 2. Verificar se a célula está ocupada ou bloqueada
+  const cell = grid.cells[railIndex]?.[column];
+  if (!cell || cell.occupied || cell.blocked) {
+    return false;
+  }
+  
+  // 3. Verificar colisão com carrinhos ABAIXO (se o topo deles invade nosso espaço)
+  for (let k = railIndex - 1; k >= 0; k--) {
+    const kCell = grid.cells[k]?.[column];
+    if (!kCell || !kCell.occupied) continue;
+    
+    const lowerRailHeight = grid.railPositions[k] || 0;
+    const lowerCartTop = lowerRailHeight + kCell.cartHeight;
+    
+    // Se o topo do carrinho de baixo está ACIMA do nosso trilho = colisão
+    if (lowerCartTop > railHeight) {
+      return false;
+    }
+  }
+  
+  // 4. Verificar colisão com carrinhos ACIMA (se nosso topo invade o espaço deles)
+  for (let k = railIndex + 1; k < grid.railPositions.length; k++) {
+    const kCell = grid.cells[k]?.[column];
+    if (!kCell || !kCell.occupied) continue;
+    
+    const upperRailHeight = grid.railPositions[k] || 0;
+    
+    // Se nosso topo está ACIMA do trilho superior que tem carrinho = colisão
+    if (cartTop > upperRailHeight) {
+      return false;
+    }
+  }
+  
+  return true;
+}
+
+/**
+ * Encontra o próximo trilho livre em uma coluna onde um carrinho de altura X cabe
+ * Prioriza trilhos mais baixos (para maximizar empilhamento)
+ */
+function findNextFreeRail(
+  grid: AutoclaveGrid,
+  column: number,
+  cartHeight: number
+): number {
+  // Começar do trilho mais baixo (0) e subir
+  for (let r = 0; r < grid.railPositions.length; r++) {
+    if (canPlaceCart(grid, column, r, cartHeight)) {
+      return r;
+    }
+  }
+  return -1; // Não encontrou
+}
+
+/**
+ * Marca uma célula como ocupada e bloqueia trilhos intermediários
+ */
+function markOccupied(
+  grid: AutoclaveGrid,
+  column: number,
+  railIndex: number,
+  cartHeight: number,
+  cartId: string
+): void {
+  const cell = grid.cells[railIndex]?.[column];
+  if (!cell) return;
+  
+  cell.occupied = true;
+  cell.cartHeight = cartHeight;
+  cell.cartId = cartId;
+  
+  const railHeight = grid.railPositions[railIndex] || 0;
+  const cartTop = railHeight + cartHeight;
+  
+  // Bloquear trilhos que ficam DENTRO do espaço do carrinho
+  for (let k = railIndex + 1; k < grid.railPositions.length; k++) {
+    const upperRailHeight = grid.railPositions[k] || 0;
+    
+    // Só bloqueia se o trilho está ABAIXO do topo do carrinho
+    if (upperRailHeight < cartTop) {
+      const blockCell = grid.cells[k]?.[column];
+      if (blockCell && !blockCell.occupied) {
+        blockCell.blocked = true;
+        blockCell.blockedBy = cartId;
+      }
+    } else {
+      // Trilho está acima do carrinho, não bloqueia mais
+      break;
+    }
+  }
+}
+
+/**
+ * ✅ NOVO ALGORITMO: Column-First (Preenchimento por Colunas)
+ * 
+ * Estratégia:
+ * 1. Ordenar grupos por altura DECRESCENTE (maiores primeiro)
+ * 2. Para cada grupo, COMEÇAR da coluna 0
+ * 3. Tentar preencher a coluna atual antes de avançar para a próxima
+ * 4. Isso maximiza o empilhamento vertical em cada coluna
+ * 
+ * @returns Array de alocações ou null se não houver espaço suficiente
+ */
 export function optimizeSlot(
   machineConfig: MachineConfiguration | undefined,
   items: { id: string, quantityCarts: number, cartHeight: number }[]
-): { railIndex: number, carts: number, itemId: string }[] | null {
+): { railIndex: number, carts: number, itemId: string, column: number }[] | null {
   
   if (!machineConfig) return null;
-  const config = machineConfig;
-  const railPositions = config.railPositions || [];
+  const railPositions = machineConfig.railPositions || [];
   if (railPositions.length === 0) return null;
   
-  // ✅ Altura máxima da autoclave (do teto)
-  const maxAutoclaveHeight = config.height || 2500;
-
-  // Ordenar por altura DECRESCENTE (carrinhos mais altos primeiro = melhor tetris)
+  // Criar grid vazio
+  const grid = createEmptyGrid(machineConfig);
+  
+  // Ordenar por altura DECRESCENTE (maiores primeiro)
   const sortedItems = [...items].sort((a, b) => b.cartHeight - a.cartHeight);
-
-  // Grid: [trilho][posição_no_trilho] = célula
-  // Cada célula rastreia ocupação E a altura do topo do carrinho
-  const grid: SlotCell[][] = Array(railPositions.length).fill(null).map(() => 
-    Array(CARTS_PER_RAIL).fill(null).map(() => ({ occupied: false, blocked: false, cartHeight: 0 }))
-  );
-
-  const finalAllocations: { railIndex: number, carts: number, itemId: string }[] = [];
-
+  
+  const finalAllocations: { railIndex: number, carts: number, itemId: string, column: number }[] = [];
+  
+  console.log(`🏗️ [COLUMN-FIRST] Iniciando alocação com ${sortedItems.length} grupo(s) de itens`);
+  console.log(`   Autoclave: ${railPositions.length} trilhos, altura máx: ${grid.maxHeight}mm`);
+  
+  // Para cada grupo (do maior para o menor)
   for (const item of sortedItems) {
-    let cartsRemaining = item.quantityCarts;
+    let remaining = item.quantityCarts;
+    let currentColumn = 0;  // ✅ RESET para coluna 0 a cada novo grupo!
     
-    console.log(`🔧 [TETRIS] Item ${item.id}: alocando ${item.quantityCarts} carrinhos de ${item.cartHeight}mm`);
+    console.log(`🔧 [COLUMN-FIRST] Grupo ${item.id}: ${item.quantityCarts} carrinhos de ${item.cartHeight}mm`);
     
-    while (cartsRemaining > 0) {
-      let bestMove: { r: number, d: number, waste: number } | null = null;
-      let minWaste = Number.MAX_VALUE;
-
-      for (let r = 0; r < railPositions.length; r++) {
-        const railHeight = railPositions[r] || 0;
+    // Para cada carrinho do grupo
+    while (remaining > 0 && currentColumn < CARTS_PER_RAIL) {
+      // Tentar colocar na coluna atual
+      const railIndex = findNextFreeRail(grid, currentColumn, item.cartHeight);
+      
+      if (railIndex !== -1) {
+        // Cabe! Alocar aqui
+        const cartId = `${item.id}_${item.quantityCarts - remaining}`;
+        markOccupied(grid, currentColumn, railIndex, item.cartHeight, cartId);
+        
+        finalAllocations.push({
+          railIndex,
+          carts: 1,
+          itemId: item.id,
+          column: currentColumn
+        });
+        
+        const railHeight = railPositions[railIndex] || 0;
         const cartTop = railHeight + item.cartHeight;
+        console.log(`  ✅ Carrinho alocado: coluna ${currentColumn}, trilho ${railIndex} (${railHeight}mm), topo em ${cartTop}mm`);
         
-        // ✅ VALIDAÇÃO 1: Carrinho NÃO pode ultrapassar teto da autoclave
-        if (cartTop > maxAutoclaveHeight) {
-          continue; // Trilho muito alto para este carrinho
-        }
-        
-        // Calcular desperdício (espaço perdido até o próximo trilho acima)
-        let nextRailHeight = maxAutoclaveHeight; // Se não houver trilho acima, usar teto
-        for (let j = r + 1; j < railPositions.length; j++) {
-          const rh = railPositions[j];
-          if (rh !== undefined && rh >= cartTop) {
-            nextRailHeight = rh;
-            break;
-          }
-        }
-        const waste = nextRailHeight - cartTop;
-        
-        for (let d = 0; d < CARTS_PER_RAIL; d++) {
-          const row = grid[r];
-          if (!row) continue;
-          const cell = row[d];
-          if (!cell) continue;
-          
-          if (cell.occupied || cell.blocked) continue;
-          
-          // ✅ VALIDAÇÃO 2: Verificar colisão com carrinhos JÁ ALOCADOS na mesma coluna
-          let hasCollision = false;
-          
-          // Verificar carrinhos em trilhos ABAIXO (se o topo deles invade nosso espaço)
-          for (let k = r - 1; k >= 0; k--) {
-            const kRow = grid[k];
-            if (!kRow) continue;
-            const kCell = kRow[d];
-            if (!kCell || !kCell.occupied) continue;
-            
-            const lowerRailHeight = railPositions[k] || 0;
-            const lowerCartTop = lowerRailHeight + kCell.cartHeight;
-            
-            // Se o topo do carrinho de baixo está ACIMA do nosso trilho = colisão
-            if (lowerCartTop > railHeight) {
-              hasCollision = true;
-              break;
-            }
-          }
-          
-          // Verificar carrinhos em trilhos ACIMA (se nosso topo invade o espaço deles)
-          if (!hasCollision) {
-            for (let k = r + 1; k < railPositions.length; k++) {
-              const kRow = grid[k];
-              if (!kRow) continue;
-              const kCell = kRow[d];
-              if (!kCell || !kCell.occupied) continue;
-              
-              const upperRailHeight = railPositions[k] || 0;
-              
-              // Se nosso topo está ACIMA do trilho superior que tem carrinho = colisão
-              if (cartTop > upperRailHeight) {
-                hasCollision = true;
-                break;
-              }
-            }
-          }
-          
-          if (!hasCollision && waste < minWaste) {
-            minWaste = waste;
-            bestMove = { r, d, waste };
-          }
-        }
-      }
-
-      if (bestMove) {
-        const { r, d } = bestMove;
-        
-        const targetRow = grid[r];
-        if (targetRow) {
-            const targetCell = targetRow[d];
-            if (targetCell) {
-                targetCell.occupied = true;
-                targetCell.cartHeight = item.cartHeight;
-            }
-        }
-        
-        // ✅ MARCAR BLOQUEIO: Trilhos que estão DENTRO do espaço do carrinho
-        const cartTop = (railPositions[r] || 0) + item.cartHeight;
-        for (let k = r + 1; k < railPositions.length; k++) {
-          const upperRailHeight = railPositions[k] || 0;
-          // ✅ CORREÇÃO: Só bloqueia se o trilho está ABAIXO do topo do carrinho
-          // (ou seja, está DENTRO do espaço ocupado pelo carrinho)
-          if (upperRailHeight < cartTop) {
-             const blockRow = grid[k];
-             if (blockRow) {
-                 const blockCell = blockRow[d];
-                 if (blockCell && !blockCell.occupied) {
-                     blockCell.blocked = true;
-                 }
-             }
-          }
-        }
-        
-        finalAllocations.push({ railIndex: r, carts: 1, itemId: item.id });
-        cartsRemaining--;
-        
-        console.log(`  ✅ Carrinho alocado: trilho ${r} (${railPositions[r]}mm), coluna ${d}, topo em ${(railPositions[r] || 0) + item.cartHeight}mm`);
+        remaining--;
       } else {
-        console.log(`  ❌ Não há espaço para mais carrinhos de ${item.cartHeight}mm`);
+        // Não cabe na coluna atual → Avança coluna
+        console.log(`  ➡️ Coluna ${currentColumn} cheia para ${item.cartHeight}mm, avançando...`);
+        currentColumn++;
+        // Não decrementa remaining - vai tentar na próxima coluna
+      }
+    }
+    
+    if (remaining > 0) {
+      console.log(`  ⚠️ ${remaining} carrinhos de ${item.cartHeight}mm NÃO COUBERAM`);
+      // Retorna null apenas se nenhum carrinho foi alocado
+      // Se alocou alguns, retorna alocação parcial
+      if (finalAllocations.filter(a => a.itemId === item.id).length === 0) {
         return null;
       }
     }
   }
-
-  console.log(`🎯 [TETRIS] Alocação concluída: ${finalAllocations.length} carrinhos`);
+  
+  // Resumo do grid final
+  console.log(`🎯 [COLUMN-FIRST] Alocação concluída: ${finalAllocations.length} carrinhos`);
+  printGridSummary(grid, railPositions);
+  
   return finalAllocations;
+}
+
+/**
+ * Imprime um resumo visual do grid para debug
+ */
+function printGridSummary(grid: AutoclaveGrid, railPositions: number[]): void {
+  console.log('   Grid final:');
+  for (let r = railPositions.length - 1; r >= 0; r--) {
+    let row = `   T${r} (${String(railPositions[r]).padStart(4)}mm): `;
+    for (let c = 0; c < CARTS_PER_RAIL; c++) {
+      const cell = grid.cells[r]?.[c];
+      if (!cell) {
+        row += '[???] ';
+      } else if (cell.occupied) {
+        row += `[${String(cell.cartHeight).padStart(4)}] `;
+      } else if (cell.blocked) {
+        row += '[BLCK] ';
+      } else {
+        row += '[    ] ';
+      }
+    }
+    console.log(row);
+  }
+  console.log('              Col0   Col1   Col2');
 }
 
 /**
@@ -344,6 +457,107 @@ export interface ScheduleResult {
 /**
  * Finds the best slot for a given load requirement (Just-in-Time + Batching)
  */
+/**
+ * ✅ NOVA FUNÇÃO: Encontra gaps de disponibilidade em uma máquina
+ * 
+ * Analisa slots existentes e retorna períodos livres entre eles
+ * que podem ser usados para novos agendamentos.
+ */
+interface AvailableGap {
+  start: Date;
+  end: Date;
+  durationMinutes: number;
+}
+
+async function findAvailableGaps(
+  machineId: string,
+  windowStart: Date,
+  windowEnd: Date
+): Promise<AvailableGap[]> {
+  // Buscar todos os slots da máquina que intersectam com a janela
+  const { data: existingSlots } = await supabase
+    .from('autoclave_slots')
+    .select('start_time, end_time')
+    .eq('machine_id', machineId)
+    .in('status', ['planned', 'in-progress'])
+    .or(`start_time.lte.${windowEnd.toISOString()},end_time.gte.${windowStart.toISOString()}`)
+    .order('start_time', { ascending: true });
+  
+  const gaps: AvailableGap[] = [];
+  
+  // Se não há slots, toda a janela está disponível
+  if (!existingSlots || existingSlots.length === 0) {
+    const durationMinutes = (windowEnd.getTime() - windowStart.getTime()) / 60000;
+    gaps.push({
+      start: windowStart,
+      end: windowEnd,
+      durationMinutes
+    });
+    return gaps;
+  }
+  
+  // Verificar gap ANTES do primeiro slot
+  const firstSlot = existingSlots[0];
+  if (!firstSlot) return gaps;
+  
+  const firstSlotStart = new Date(firstSlot.start_time);
+  if (firstSlotStart > windowStart) {
+    const gapEnd = firstSlotStart < windowEnd ? firstSlotStart : windowEnd;
+    const durationMinutes = (gapEnd.getTime() - windowStart.getTime()) / 60000;
+    if (durationMinutes > 0) {
+      gaps.push({
+        start: windowStart,
+        end: gapEnd,
+        durationMinutes
+      });
+    }
+  }
+  
+  // Verificar gaps ENTRE os slots
+  for (let i = 0; i < existingSlots.length - 1; i++) {
+    const currentSlot = existingSlots[i];
+    const nextSlot = existingSlots[i + 1];
+    if (!currentSlot || !nextSlot) continue;
+    
+    const currentSlotEnd = new Date(currentSlot.end_time);
+    const nextSlotStart = new Date(nextSlot.start_time);
+    
+    // Ajustar para a janela
+    const gapStart = currentSlotEnd > windowStart ? currentSlotEnd : windowStart;
+    const gapEnd = nextSlotStart < windowEnd ? nextSlotStart : windowEnd;
+    
+    if (gapStart < gapEnd) {
+      const durationMinutes = (gapEnd.getTime() - gapStart.getTime()) / 60000;
+      if (durationMinutes > 0) {
+        gaps.push({
+          start: gapStart,
+          end: gapEnd,
+          durationMinutes
+        });
+      }
+    }
+  }
+  
+  // Verificar gap DEPOIS do último slot
+  const lastSlot = existingSlots[existingSlots.length - 1];
+  if (!lastSlot) return gaps;
+  
+  const lastSlotEnd = new Date(lastSlot.end_time);
+  if (lastSlotEnd < windowEnd) {
+    const gapStart = lastSlotEnd > windowStart ? lastSlotEnd : windowStart;
+    const durationMinutes = (windowEnd.getTime() - gapStart.getTime()) / 60000;
+    if (durationMinutes > 0) {
+      gaps.push({
+        start: gapStart,
+        end: windowEnd,
+        durationMinutes
+      });
+    }
+  }
+  
+  return gaps;
+}
+
 export async function findBestSlot(
   load: LoadRequirement,
   cycleType: AutoclaveCycleType,
@@ -498,7 +712,7 @@ export async function findBestSlot(
         .order('start_time', { ascending: true })
         .limit(1);
       
-      const firstSlotStartStr = firstSlots && firstSlots.length > 0 ? firstSlots[0].start_time : null;
+      const firstSlotStartStr = firstSlots && firstSlots.length > 0 && firstSlots[0] ? firstSlots[0].start_time : null;
       const previousCycleEnd = firstSlotStartStr ? new Date(firstSlotStartStr) : new Date();
       
       console.log(`📅 [MULTI-CICLO BACKWARD] Ciclo anterior deve TERMINAR antes de: ${previousCycleEnd.toISOString()}`);
@@ -671,7 +885,7 @@ export async function findBestSlot(
       quantity: fittedPieces,
       carts: fittedCarts,
       isNewSlot: true,
-      railAllocation: partialAllocation // Passar alocação parcial
+      railAllocation: testFit || partialAllocation // ✅ CORREÇÃO: Usar testFit se disponível, senão partialAllocation
     };
     
     // Recursão: alocar o restante (excluir a máquina já usada)
@@ -728,36 +942,121 @@ export async function findBestSlot(
   console.log('  - Início ideal:', idealStart.toISOString());
   console.log('  - Fim ideal:', idealEnd.toISOString());
   
-  // Verificar disponibilidade da máquina
-  const { data: lastSlotsQuery2 } = await supabase
-    .from('autoclave_slots')
-    .select('end_time')
-    .eq('machine_id', bestMachineId)
-    .order('end_time', { ascending: false })
-    .limit(1);
-    
-  const lastSlots2 = lastSlotsQuery2 || [];
-  const lastSlotEndStr2 = lastSlots2.length > 0 ? lastSlots2[0]?.end_time : null;
-  const machineFreeTime = lastSlotEndStr2 ? new Date(lastSlotEndStr2) : new Date();
-  
+  // ✅ NOVA LÓGICA: Buscar GAPS de disponibilidade na máquina
+  // Isso permite agendar ANTES de slots existentes, não só depois!
   const now = new Date();
-  const absoluteMinStart = new Date(Math.max(machineFreeTime.getTime(), now.getTime(), earliestStart.getTime()));
+  const windowStart = new Date(Math.max(now.getTime(), earliestStart.getTime()));
+  const windowEnd = new Date(targetDate); // Usar targetDate como limite máximo
+  
+  console.log('🔍 [GAPS] Buscando gaps de disponibilidade:');
+  console.log(`  - Janela: ${windowStart.toISOString()} → ${windowEnd.toISOString()}`);
+  
+  const availableGaps = await findAvailableGaps(bestMachineId, windowStart, windowEnd);
+  
+  console.log(`  - Encontrados ${availableGaps.length} gap(s):`);
+  for (const gap of availableGaps) {
+    console.log(`    📍 ${gap.start.toISOString()} → ${gap.end.toISOString()} (${Math.round(gap.durationMinutes)}min)`);
+  }
   
   // Escolher entre JIT ideal e o mais cedo possível
   let finalStart: Date;
   let finalEnd: Date;
   
-  if (idealStart >= absoluteMinStart) {
-    // JIT: Pode começar na data ideal
-    finalStart = idealStart;
-    finalEnd = idealEnd;
-    console.log('✅ [JIT] Usando data IDEAL (Just-in-Time)');
+  // ✅ PRIORIDADE 1: Encontrar gap que permite JIT ideal (fim antes do deadline)
+  const validGap = availableGaps.find(gap => {
+    // O gap precisa caber o ciclo completo
+    if (gap.durationMinutes < durationMinutes) return false;
+    
+    // Calcular quando o ciclo terminaria se começasse no final do gap (JIT)
+    const jitStart = new Date(gap.end.getTime() - durationMinutes * 60000);
+    const jitEnd = gap.end;
+    
+    // JIT start deve estar dentro do gap
+    return jitStart >= gap.start;
+  });
+  
+  if (validGap) {
+    // ✅ JIT dentro do gap válido: começar o mais tarde possível
+    finalEnd = new Date(Math.min(validGap.end.getTime(), idealEnd.getTime()));
+    finalStart = new Date(finalEnd.getTime() - durationMinutes * 60000);
+    
+    // Garantir que finalStart não é antes do início do gap
+    if (finalStart < validGap.start) {
+      finalStart = validGap.start;
+      finalEnd = new Date(finalStart.getTime() + durationMinutes * 60000);
+    }
+    
+    console.log('✅ [JIT-GAP] Encontrado gap válido para JIT!');
+    console.log(`  - Gap usado: ${validGap.start.toISOString()} → ${validGap.end.toISOString()}`);
+    console.log(`  - Slot final: ${finalStart.toISOString()} → ${finalEnd.toISOString()}`);
+  } else if (availableGaps.length > 0) {
+    // ✅ PRIORIDADE 2: Usar primeiro gap disponível (ASAP, mas dentro da janela!)
+    // Ordenar por fim mais próximo do deadline (JIT)
+    const sortedGaps = [...availableGaps].sort((a, b) => b.end.getTime() - a.end.getTime());
+    const bestGap = sortedGaps.find(g => g.durationMinutes >= durationMinutes);
+    
+    if (bestGap) {
+      // JIT dentro do gap: começar o mais tarde possível
+      finalEnd = bestGap.end;
+      finalStart = new Date(finalEnd.getTime() - durationMinutes * 60000);
+      
+      if (finalStart < bestGap.start) {
+        finalStart = bestGap.start;
+        finalEnd = new Date(finalStart.getTime() + durationMinutes * 60000);
+      }
+      
+      console.log('⚠️ [ASAP-GAP] Usando melhor gap disponível:');
+      console.log(`  - Gap: ${bestGap.start.toISOString()} → ${bestGap.end.toISOString()}`);
+      console.log(`  - Slot final: ${finalStart.toISOString()} → ${finalEnd.toISOString()}`);
+    } else {
+      // Nenhum gap cabe o ciclo - FALLBACK para lógica antiga (depois do último slot)
+      console.warn('⚠️ [GAPS] Nenhum gap cabe o ciclo! Usando fallback ASAP...');
+      
+      const { data: lastSlotsQuery2 } = await supabase
+        .from('autoclave_slots')
+        .select('end_time')
+        .eq('machine_id', bestMachineId)
+        .order('end_time', { ascending: false })
+        .limit(1);
+        
+      const lastSlots2 = lastSlotsQuery2 || [];
+      const lastSlotEndStr2 = lastSlots2.length > 0 ? lastSlots2[0]?.end_time : null;
+      const machineFreeTime = lastSlotEndStr2 ? new Date(lastSlotEndStr2) : new Date();
+      
+      finalStart = new Date(Math.max(machineFreeTime.getTime(), now.getTime(), earliestStart.getTime()));
+      finalEnd = new Date(finalStart.getTime() + durationMinutes * 60000);
+      
+      console.log('⚠️ [FALLBACK] Slot agendado DEPOIS do deadline!');
+      console.log(`  - Máquina livre em: ${machineFreeTime.toISOString()}`);
+      console.log(`  - Slot final: ${finalStart.toISOString()} → ${finalEnd.toISOString()}`);
+    }
   } else {
-    // Conflito: Data ideal já passou, usar o mais cedo possível
-    finalStart = absoluteMinStart;
-    finalEnd = new Date(finalStart.getTime() + durationMinutes * 60000);
-    console.log('⚠️ [JIT] Data ideal indisponível, usando ASAP');
-    console.log('  - Máquina livre em:', machineFreeTime.toISOString());
+    // ✅ PRIORIDADE 3: Não há gaps na janela - verificar se a máquina está completamente livre
+    const { data: lastSlotsQuery2 } = await supabase
+      .from('autoclave_slots')
+      .select('end_time')
+      .eq('machine_id', bestMachineId)
+      .order('end_time', { ascending: false })
+      .limit(1);
+      
+    const lastSlots2 = lastSlotsQuery2 || [];
+    const lastSlotEndStr2 = lastSlots2.length > 0 ? lastSlots2[0]?.end_time : null;
+    const machineFreeTime = lastSlotEndStr2 ? new Date(lastSlotEndStr2) : windowStart;
+    
+    const absoluteMinStart = new Date(Math.max(machineFreeTime.getTime(), now.getTime(), earliestStart.getTime()));
+    
+    if (idealStart >= absoluteMinStart) {
+      // JIT: Pode começar na data ideal
+      finalStart = idealStart;
+      finalEnd = idealEnd;
+      console.log('✅ [JIT] Usando data IDEAL (Just-in-Time)');
+    } else {
+      // Conflito: Data ideal já passou, usar o mais cedo possível
+      finalStart = absoluteMinStart;
+      finalEnd = new Date(finalStart.getTime() + durationMinutes * 60000);
+      console.log('⚠️ [JIT] Data ideal indisponível, usando ASAP');
+      console.log('  - Máquina livre em:', machineFreeTime.toISOString());
+    }
   }
   
   const { data: newSlot, error } = await supabase
@@ -1089,17 +1388,36 @@ export async function allocateCapacitorsWithSharing(
         let capacitorsInSlot = Math.min(remainingCapacitors, cartsInThisSlot * capacitorsPerCart);
         let slotQuantityAllocated = 0;
         
-        // Criar cada carrinho
+        // ✅ CORREÇÃO TETRIS: Usar railAllocation do algoritmo de otimização
+        // O railAllocation contém a posição real de cada carrinho calculada pelo Tetris
+        const railAllocation = slotAlloc.railAllocation as { railIndex: number, carts: number, itemId: string, column: number }[] | null;
+        
+        // Criar cada carrinho usando as posições do Tetris
+        let cartIndex = 0;
         for (let i = 0; i < cartsInThisSlot && remainingCapacitors > 0; i++) {
           const capacitorsInCart = Math.min(capacitorsPerCart, remainingCapacitors);
           
-          // Criar carrinho
+          // ✅ CORREÇÃO: Usar posição do trilho E COLUNA do algoritmo Tetris
+          const tetrisAlloc = railAllocation ? railAllocation[cartIndex] : undefined;
+          
+          if (!tetrisAlloc) {
+            console.error(`❌ [TETRIS] ERRO: railAllocation não encontrado para índice ${cartIndex}!`);
+            console.error(`   railAllocation recebido:`, JSON.stringify(railAllocation));
+            throw new Error(`Missing rail allocation from optimizeSlot for cart index ${cartIndex}`);
+          }
+          
+          const railPosition = tetrisAlloc.railIndex;
+          const cartPosition = tetrisAlloc.column;  // ✅ USAR DIRETAMENTE DO TETRIS
+          console.log(`  🎯 [TETRIS] Usando posição calculada: trilho=${railPosition}, coluna=${cartPosition}`);
+          cartIndex++;
+          
+          // Criar carrinho com posição correta do Tetris
           const newCart = await autoclaveCartService.createNewCart(
             slotAlloc.slotId,
             load.heightGroup,
             capacitorsPerCart,
-            i, // railPosition
-            0  // cartPosition
+            railPosition, // ✅ Posição real do trilho
+            cartPosition  // ✅ Posição na coluna
           );
           
           // Adicionar capacitores ao carrinho
@@ -1119,10 +1437,12 @@ export async function allocateCapacitorsWithSharing(
             isNew: true,
             isShared: false,
             slotId: slotAlloc.slotId,
-            slotEndTime: slotAlloc.endTime
+            slotEndTime: slotAlloc.endTime,
+            railPosition: railPosition,  // ✅ Rastrear posição do trilho
+            cartPosition: cartPosition   // ✅ Rastrear posição na coluna
           });
           
-          console.log(`  ✅ Novo carrinho criado: ${newCart.id} com ${capacitorsInCart} capacitores`);
+          console.log(`  ✅ Novo carrinho criado: ${newCart.id} com ${capacitorsInCart} capacitores (trilho=${railPosition}, coluna=${cartPosition})`);
         }
         
         // Acumular quantidade por slot
@@ -1171,20 +1491,87 @@ export async function allocateCapacitorsWithSharing(
     }
     } // fim do if (cartsToAllocate > 0)
     
-    // ✅ Criar carrinhos nos slots EXISTENTES que encaixaram
+      // ✅ Criar carrinhos nos slots EXISTENTES que encaixaram
     for (const slotUsed of slotsUsed) {
       const capacitorsInSlot = Math.min(remainingCapacitors, slotUsed.cartsAllocated * capacitorsPerCart);
+      
+      // ✅ CORREÇÃO TETRIS: Buscar carrinhos EXISTENTES no slot antes de calcular alocação
+      const { data: slotData } = await supabase
+        .from('autoclave_slots')
+        .select('machine_id')
+        .eq('id', slotUsed.slotId)
+        .single();
+      
+      const { data: machinesData } = await supabase
+        .from('machines')
+        .select('*')
+        .eq('id', slotData?.machine_id || '')
+        .single();
+      
+      const machineConfig = (machinesData as any)?.configuration;
+      
+      // ✅ FIX: Buscar carrinhos EXISTENTES no slot para incluir no cálculo Tetris
+      const { data: existingCartsData } = await supabase
+        .from('autoclave_carts')
+        .select('id, height_group, rail_position, cart_position, current_occupancy')
+        .eq('slot_id', slotUsed.slotId);
+      
+      // Construir lista de itens incluindo os existentes
+      const allItems: { id: string, quantityCarts: number, cartHeight: number }[] = [];
+      
+      // Adicionar carrinhos existentes (1 "item" por carrinho existente)
+      if (existingCartsData && existingCartsData.length > 0) {
+        for (const cart of existingCartsData) {
+          const cartHeightGroup = cart.height_group;
+          const cartMaxHeight = HEIGHT_GROUPS.find(g => g.name === cartHeightGroup)?.maxHeight || 2500;
+          allItems.push({
+            id: `existing_${cart.id}`,
+            quantityCarts: 1,
+            cartHeight: cartMaxHeight
+          });
+        }
+        console.log(`  📦 [FIX] Incluindo ${existingCartsData.length} carrinhos existentes no cálculo Tetris`);
+      }
+      
+      // Adicionar os novos carrinhos que queremos criar
+      allItems.push({
+        id: productionOrderId,
+        quantityCarts: slotUsed.cartsAllocated,
+        cartHeight: load.maxHeight
+      });
+      
+      // Calcular alocação Tetris com TODOS os carrinhos (existentes + novos)
+      let existingTetrisAlloc: { railIndex: number, carts: number, itemId: string, column: number }[] | null = null;
+      if (machineConfig) {
+        const fullAlloc = optimizeSlot(machineConfig, allItems);
+        // Filtrar apenas os novos (não os existentes)
+        existingTetrisAlloc = fullAlloc?.filter(a => a.itemId === productionOrderId) || null;
+        console.log(`  🎯 [FIX] Alocação Tetris para novos carrinhos:`, existingTetrisAlloc);
+      }
       
       for (let i = 0; i < slotUsed.cartsAllocated && remainingCapacitors > 0; i++) {
         const capacitorsInCart = Math.min(capacitorsPerCart, remainingCapacitors);
         
-        // Criar carrinho no slot existente
+        // ✅ CORREÇÃO: Usar posição do trilho E COLUNA do algoritmo Tetris
+        const tetrisAlloc = existingTetrisAlloc ? existingTetrisAlloc[i] : undefined;
+        
+        if (!tetrisAlloc) {
+          console.error(`❌ [TETRIS-EXISTING] ERRO: railAllocation não encontrado para índice ${i}!`);
+          console.error(`   existingTetrisAlloc recebido:`, JSON.stringify(existingTetrisAlloc));
+          throw new Error(`Missing rail allocation from optimizeSlot for existing slot cart index ${i}`);
+        }
+        
+        const railPosition = tetrisAlloc.railIndex;
+        const cartPosition = tetrisAlloc.column;  // ✅ USAR DIRETAMENTE DO TETRIS
+        console.log(`  🎯 [TETRIS-EXISTING] Usando posição calculada: trilho=${railPosition}, coluna=${cartPosition}`);
+        
+        // Criar carrinho no slot existente com posição Tetris
         const newCart = await autoclaveCartService.createNewCart(
           slotUsed.slotId,
           load.heightGroup,
           capacitorsPerCart,
-          i,
-          0
+          railPosition,
+          cartPosition
         );
         
         await autoclaveCartService.addCapacitorsToCart(
@@ -1202,10 +1589,12 @@ export async function allocateCapacitorsWithSharing(
           isNew: true,
           isShared: false,
           slotId: slotUsed.slotId,
-          slotEndTime: slotUsed.endTime
+          slotEndTime: slotUsed.endTime,
+          railPosition: railPosition,
+          cartPosition: cartPosition
         });
         
-        console.log(`  ✅ Carrinho empilhado em slot existente: ${newCart.id} com ${capacitorsInCart} capacitores`);
+        console.log(`  ✅ Carrinho empilhado em slot existente: ${newCart.id} com ${capacitorsInCart} capacitores (trilho=${railPosition}, coluna=${cartPosition})`);
       }
       
       // Registrar em autoclave_slot_items

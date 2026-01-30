@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Scan, Package, AlertCircle, CheckCircle2, Clock, Layers, Info } from 'lucide-react';
+import { ArrowLeft, Scan, Package, AlertCircle, CheckCircle2, Clock, Layers, Info, ChevronDown, ChevronUp } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { Machine } from '../types';
@@ -32,12 +32,39 @@ interface AutoclaveSlotItem {
   };
 }
 
-interface RailVisualization {
-  railIndex: number;
-  position: number;
-  occupied: boolean;
-  itemId?: string;
-  orderNumber?: string;
+interface CartData {
+  id: string;
+  slotId: string;
+  heightGroup: string;
+  railPosition: number;
+  cartPosition: number;
+  maxCapacity: number;
+  currentOccupancy: number;
+  items: {
+    id: string;
+    productionOrderId: string;
+    quantity: number;
+    orderNumber: string;
+    piNumber: string;
+    model: string;
+    color: string;
+  }[];
+  totalQuantity: number;
+  primaryColor: string;
+  primaryOrderNumber: string | null;
+}
+
+interface CartsSummary {
+  totalCarts: number;
+  totalCapacitors: number;
+  orders: {
+    id: string;
+    orderNumber: string;
+    piNumber: string;
+    model: string;
+    color: string;
+    totalInSlot: number;
+  }[];
 }
 
 export function AutoclaveStationV2() {
@@ -49,10 +76,28 @@ export function AutoclaveStationV2() {
   const [scanInput, setScanInput] = useState('');
   const [isLoading, setIsLoading] = useState(true);
   const [scanResult, setScanResult] = useState<{ success: boolean; message: string } | null>(null);
+  
+  // Estado para carrinhos
+  const [slotCarts, setSlotCarts] = useState<CartData[]>([]);
+  const [cartsSummary, setCartsSummary] = useState<CartsSummary | null>(null);
+  const [loadingCarts, setLoadingCarts] = useState(false);
+  
+  // Estado para expandir/colapsar seções
+  const [showSlots, setShowSlots] = useState(false);
+  const [showOrders, setShowOrders] = useState(false);
 
   useEffect(() => {
     loadData();
   }, []);
+  
+  useEffect(() => {
+    if (selectedSlot) {
+      loadCarts(selectedSlot.id);
+    } else {
+      setSlotCarts([]);
+      setCartsSummary(null);
+    }
+  }, [selectedSlot?.id]);
 
   const loadData = async () => {
     setIsLoading(true);
@@ -71,6 +116,24 @@ export function AutoclaveStationV2() {
     }
   };
 
+  const loadCarts = async (slotId: string) => {
+    setLoadingCarts(true);
+    try {
+      const response = await fetch(`http://localhost:3001/api/autoclave-slots/${slotId}/carts`);
+      if (!response.ok) throw new Error('Erro ao buscar carrinhos');
+      
+      const data = await response.json();
+      setSlotCarts(data.carts || []);
+      setCartsSummary(data.summary || null);
+    } catch (error) {
+      console.error('Erro ao carregar carrinhos:', error);
+      setSlotCarts([]);
+      setCartsSummary(null);
+    } finally {
+      setLoadingCarts(false);
+    }
+  };
+
   const loadSlots = async (machineId: string) => {
     try {
       const response = await fetch(`http://localhost:3001/api/machines/${machineId}/autoclave-slots`);
@@ -79,7 +142,6 @@ export function AutoclaveStationV2() {
       const data = await response.json();
       setActiveSlots(data.filter((s: AutoclaveSlot) => s.status === 'planned' || s.status === 'active'));
       
-      // Auto-selecionar o primeiro slot ativo
       const activeSlot = data.find((s: AutoclaveSlot) => s.status === 'active');
       if (activeSlot) {
         setSelectedSlot(activeSlot);
@@ -105,126 +167,54 @@ export function AutoclaveStationV2() {
     setScanResult(null);
 
     try {
-      // Extrair número da OP do código (formato: OP-XXX-XXX-XX ou similar)
       const scannedOrderNumber = scanInput.trim();
-      
-      // Buscar item no slot que corresponda à OP escaneada
-      const item = selectedSlot.items.find(i => 
-        i.order?.orderNumber === scannedOrderNumber
-      );
+      const item = selectedSlot.items.find(i => i.order?.orderNumber === scannedOrderNumber);
 
       if (!item) {
-        setScanResult({
-          success: false,
-          message: `OP "${scannedOrderNumber}" não está alocada neste slot!`
-        });
+        setScanResult({ success: false, message: `OP "${scannedOrderNumber}" não está neste slot!` });
         setTimeout(() => setScanResult(null), 5000);
         return;
       }
 
-      // Verificar se já atingiu a cota
       if (item.scannedQuantity >= item.plannedQuantity) {
-        setScanResult({
-          success: false,
-          message: `Cota completa! ${item.scannedQuantity}/${item.plannedQuantity} peças já escaneadas.`
-        });
+        setScanResult({ success: false, message: `Cota completa! ${item.scannedQuantity}/${item.plannedQuantity}` });
         setTimeout(() => setScanResult(null), 5000);
         return;
       }
 
-      // Registrar escaneamento (incrementar contador)
       const response = await fetch(`http://localhost:3001/api/autoclave-slots/${selectedSlot.id}/scan`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          itemId: item.id,
-          quantity: 1
-        })
+        body: JSON.stringify({ itemId: item.id, quantity: 1 })
       });
 
       if (!response.ok) throw new Error('Erro ao registrar scan');
 
       const updatedItem = await response.json();
 
-      // Atualizar estado local
       setSelectedSlot(prev => {
         if (!prev) return null;
         return {
           ...prev,
-          items: prev.items.map(i => 
-            i.id === item.id 
-              ? { ...i, scannedQuantity: updatedItem.scannedQuantity }
-              : i
-          )
+          items: prev.items.map(i => i.id === item.id ? { ...i, scannedQuantity: updatedItem.scannedQuantity } : i)
         };
       });
 
       setActiveSlots(prev => prev.map(slot =>
         slot.id === selectedSlot.id
-          ? {
-              ...slot,
-              items: slot.items.map(i =>
-                i.id === item.id
-                  ? { ...i, scannedQuantity: updatedItem.scannedQuantity }
-                  : i
-              )
-            }
+          ? { ...slot, items: slot.items.map(i => i.id === item.id ? { ...i, scannedQuantity: updatedItem.scannedQuantity } : i) }
           : slot
       ));
 
-      setScanResult({
-        success: true,
-        message: `✅ Peça registrada! ${updatedItem.scannedQuantity}/${item.plannedQuantity} (${item.order?.orderNumber})`
-      });
-
+      setScanResult({ success: true, message: `✅ ${updatedItem.scannedQuantity}/${item.plannedQuantity} (${item.order?.orderNumber})` });
       setScanInput('');
       setTimeout(() => setScanResult(null), 3000);
 
     } catch (error) {
       console.error('Erro ao processar scan:', error);
-      setScanResult({
-        success: false,
-        message: 'Erro ao processar escaneamento. Tente novamente.'
-      });
+      setScanResult({ success: false, message: 'Erro ao processar. Tente novamente.' });
       setTimeout(() => setScanResult(null), 5000);
     }
-  };
-
-  const visualizeRails = (slot: AutoclaveSlot): RailVisualization[] => {
-    if (!selectedMachine?.configuration?.railPositions) return [];
-
-    const railPositions = selectedMachine.configuration.railPositions;
-    const visualization: RailVisualization[] = [];
-
-    // Criar visualização para cada trilho
-    railPositions.forEach((position: number, index: number) => {
-      visualization.push({
-        railIndex: index,
-        position,
-        occupied: false
-      });
-    });
-
-    // Marcar trilhos ocupados baseado em rail_allocation dos items
-    slot.items.forEach(item => {
-      if (item.railAllocation && item.railAllocation.railIndex !== undefined) {
-        const railIdx = item.railAllocation.railIndex;
-        if (visualization[railIdx]) {
-          visualization[railIdx].occupied = true;
-          visualization[railIdx].itemId = item.id;
-          visualization[railIdx].orderNumber = item.order?.orderNumber;
-        }
-      }
-    });
-
-    return visualization;
-  };
-
-  const calculateSpaceHeight = (index: number): number => {
-    if (!selectedMachine?.configuration?.railPositions) return 0;
-    const rails = selectedMachine.configuration.railPositions;
-    if (index >= rails.length - 1) return 0;
-    return (rails[index + 1] || 0) - (rails[index] || 0);
   };
 
   const getStatusColor = (status: string) => {
@@ -236,323 +226,402 @@ export function AutoclaveStationV2() {
     }
   };
 
-  const getStatusLabel = (status: string) => {
-    switch (status) {
-      case 'active': return 'Ativo';
-      case 'planned': return 'Planejado';
-      case 'completed': return 'Completo';
-      default: return status;
-    }
-  };
-
   if (isLoading) {
     return (
       <div className="min-h-screen bg-[#121212] flex items-center justify-center text-white">
         <div className="text-center">
-          <div className="w-16 h-16 border-4 border-[#00ff88] border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
-          <p>Carregando...</p>
+          <div className="w-20 h-20 border-4 border-[#00ff88] border-t-transparent rounded-full animate-spin mx-auto mb-4"></div>
+          <p className="text-xl">Carregando...</p>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-[#121212] p-6">
-      <div className="max-w-7xl mx-auto">
-        {/* Header */}
-        <div className="mb-8">
+    <div className="min-h-screen bg-[#121212] p-4">
+      <div className="max-w-4xl mx-auto">
+        
+        {/* ========== HEADER COMPACTO ========== */}
+        <div className="flex items-center justify-between mb-4">
           <button
             onClick={() => navigate('/')}
-            className="flex items-center gap-2 text-[#a0a0a0] hover:text-white mb-6 transition-colors group"
+            className="flex items-center gap-2 text-[#888] hover:text-white p-2 -ml-2"
           >
-            <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />
-            <span className="font-medium">Voltar ao Dashboard</span>
+            <ArrowLeft className="w-6 h-6" />
+            <span className="text-lg font-medium">Voltar</span>
           </button>
-
-          <div className="flex items-center gap-6">
-            <div className="bg-[#2a2a2a] p-3 rounded-xl border border-[#333] shadow-lg">
-              <Layers className="w-8 h-8 text-[#00ff88]" />
-            </div>
-            <div>
-              <h1 className="text-3xl font-bold mb-1 text-white">Posto: Autoclave</h1>
-              <div className="text-[#a0a0a0] text-sm flex items-center gap-2">
-                <span className="w-2 h-2 rounded-full bg-[#00ff88]"></span>
-                Scanner Inteligente com Validação de Cotas
-              </div>
+          
+          <div className="text-right">
+            <h1 className="text-2xl font-bold text-white">AUTOCLAVE</h1>
+            <div className="text-[#00ff88] text-sm font-mono">
+              {selectedMachine?.name || 'Selecione'}
             </div>
           </div>
         </div>
 
-        {/* Seleção de Máquina */}
-        <div className="mb-6">
-          <label className="text-[#a0a0a0] text-xs font-medium uppercase tracking-wide mb-2 block">
-            Selecionar Autoclave
-          </label>
-          <div className="flex gap-3">
-            {machines.map(machine => (
-              <button
-                key={machine.id}
-                onClick={() => handleMachineChange(machine)}
-                className={`px-6 py-3 rounded-lg font-bold transition-all ${
-                  selectedMachine?.id === machine.id
-                    ? 'bg-[#00ff88] text-[#1a1a1a] shadow-lg'
-                    : 'bg-[#2a2a2a] text-white hover:bg-[#333] border border-[#444]'
-                }`}
-              >
-                {machine.name}
-              </button>
-            ))}
-          </div>
+        {/* ========== SELEÇÃO DE MÁQUINA ========== */}
+        <div className="grid grid-cols-3 gap-2 mb-4">
+          {machines.map(machine => (
+            <button
+              key={machine.id}
+              onClick={() => handleMachineChange(machine)}
+              className={`py-4 rounded-xl font-bold text-lg transition-all ${
+                selectedMachine?.id === machine.id
+                  ? 'bg-[#00ff88] text-[#1a1a1a] shadow-lg shadow-[#00ff88]/30'
+                  : 'bg-[#2a2a2a] text-white border-2 border-[#444]'
+              }`}
+            >
+              {machine.name}
+            </button>
+          ))}
         </div>
 
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          {/* Coluna Esquerda: Scanner e Slots */}
-          <div className="space-y-6">
-            {/* Scanner */}
-            <div className="bg-[#1e1e1e] rounded-xl border border-[#333] p-6">
-              <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
-                <Scan className="w-6 h-6 text-[#00ff88]" />
-                Scanner de Peças
-              </h2>
-
-              <form onSubmit={handleScan} className="space-y-4">
-                <div>
-                  <label className="text-[#a0a0a0] text-xs font-medium uppercase tracking-wide mb-2 block">
-                    Escanear Código da OP
-                  </label>
-                  <input
-                    type="text"
-                    value={scanInput}
-                    onChange={e => setScanInput(e.target.value)}
-                    placeholder="Ex: OP-12345-001-01"
-                    className="w-full bg-[#121212] text-white px-4 py-3 rounded-lg border border-[#333] focus:border-[#00ff88] focus:ring-1 focus:ring-[#00ff88] focus:outline-none font-mono text-lg"
-                    autoFocus
-                    disabled={!selectedSlot}
-                  />
-                </div>
-
+        {/* ========== CICLOS AGENDADOS (SCROLL HORIZONTAL) ========== */}
+        <div className="mb-4">
+          <div className="flex items-center gap-2 mb-2">
+            <Clock className="w-5 h-5 text-[#00ff88]" />
+            <span className="text-base font-bold text-[#888]">Ciclos Agendados</span>
+            <span className="text-sm text-[#666]">({activeSlots.length})</span>
+          </div>
+          
+          {activeSlots.length === 0 ? (
+            <div className="bg-[#1e1e1e] rounded-xl border border-[#333] p-4 text-center text-[#666]">
+              Nenhum ciclo agendado
+            </div>
+          ) : (
+            <div className="flex gap-3 overflow-x-auto pb-2 scrollbar-thin scrollbar-thumb-[#444] scrollbar-track-transparent">
+              {activeSlots.map(slot => (
                 <button
-                  type="submit"
-                  disabled={!scanInput || !selectedSlot}
-                  className="w-full bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] font-bold py-3 rounded-lg transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                  key={slot.id}
+                  onClick={() => setSelectedSlot(slot)}
+                  className={`flex-shrink-0 min-w-[200px] p-4 rounded-xl border-2 transition-all ${
+                    selectedSlot?.id === slot.id
+                      ? 'bg-[#00ff88]/10 border-[#00ff88]'
+                      : 'bg-[#1e1e1e] border-[#333] hover:border-[#555]'
+                  }`}
                 >
-                  <Scan className="w-5 h-5" />
-                  Registrar Peça
-                </button>
-              </form>
-
-              {/* Resultado do Scan */}
-              {scanResult && (
-                <div className={`mt-4 p-4 rounded-lg border ${
-                  scanResult.success
-                    ? 'bg-green-500/10 border-green-500/30 text-green-400'
-                    : 'bg-red-500/10 border-red-500/30 text-red-400'
-                }`}>
-                  <div className="flex items-center gap-2">
-                    {scanResult.success ? (
-                      <CheckCircle2 className="w-5 h-5" />
-                    ) : (
-                      <AlertCircle className="w-5 h-5" />
+                  <div className="flex items-center gap-2 mb-2">
+                    <div className={`w-3 h-3 rounded-full ${getStatusColor(slot.status)}`}></div>
+                    <span className="font-bold text-white uppercase">{slot.cycleType}</span>
+                    {slot.status === 'active' && (
+                      <span className="text-xs bg-green-500 text-white px-2 py-0.5 rounded font-bold">ATIVO</span>
                     )}
-                    <span className="font-medium">{scanResult.message}</span>
                   </div>
-                </div>
-              )}
-
-              {/* Info */}
-              <div className="mt-4 p-3 bg-blue-500/10 border border-blue-500/30 rounded-lg">
-                <div className="flex gap-2">
-                  <Info className="w-4 h-4 text-blue-400 flex-shrink-0 mt-0.5" />
-                  <p className="text-xs text-blue-300">
-                    Escaneie o código da OP. O sistema validará automaticamente se a peça pertence ao slot selecionado e se ainda há cota disponível.
-                  </p>
-                </div>
-              </div>
+                  <div className="text-sm text-[#888]">
+                    <div>{new Date(slot.startTime).toLocaleDateString('pt-BR')}</div>
+                    <div className="font-mono">{new Date(slot.startTime).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })} - {new Date(slot.endTime).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}</div>
+                  </div>
+                </button>
+              ))}
             </div>
+          )}
+        </div>
 
-            {/* Lista de Slots */}
-            <div className="bg-[#1e1e1e] rounded-xl border border-[#333] p-6">
-              <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
-                <Clock className="w-6 h-6 text-[#00ff88]" />
-                Slots Agendados
-              </h2>
-
-              {activeSlots.length === 0 ? (
-                <div className="text-center text-[#666] py-8">
-                  <Package className="w-12 h-12 mx-auto mb-2 opacity-50" />
-                  <p>Nenhum slot agendado para esta autoclave</p>
-                </div>
-              ) : (
-                <div className="space-y-3">
-                  {activeSlots.map(slot => (
-                    <button
-                      key={slot.id}
-                      onClick={() => setSelectedSlot(slot)}
-                      className={`w-full text-left p-4 rounded-lg border transition-all ${
-                        selectedSlot?.id === slot.id
-                          ? 'bg-[#00ff88]/10 border-[#00ff88] shadow-lg'
-                          : 'bg-[#121212] border-[#333] hover:border-[#555]'
-                      }`}
-                    >
-                      <div className="flex justify-between items-start mb-2">
-                        <div className="flex items-center gap-2">
-                          <div className={`w-2 h-2 rounded-full ${getStatusColor(slot.status)}`}></div>
-                          <span className="font-bold text-white text-sm uppercase">{slot.cycleType}</span>
-                        </div>
-                        <span className={`text-xs px-2 py-1 rounded ${getStatusColor(slot.status)} text-white`}>
-                          {getStatusLabel(slot.status)}
-                        </span>
-                      </div>
-
-                      <div className="text-xs text-[#888] mb-3">
-                        <div>Início: {new Date(slot.startTime).toLocaleString('pt-BR')}</div>
-                        <div>Fim: {new Date(slot.endTime).toLocaleString('pt-BR')}</div>
-                      </div>
-
-                      <div className="text-xs font-bold text-[#a0a0a0]">
-                        {slot.items.length} OP(s) alocada(s)
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              )}
+        {/* ========== SCANNER (PRINCIPAL) ========== */}
+        <div className="bg-[#1e1e1e] rounded-2xl border-2 border-[#333] p-5 mb-4">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="bg-[#00ff88] p-2 rounded-lg">
+              <Scan className="w-7 h-7 text-[#1a1a1a]" />
             </div>
+            <h2 className="text-2xl font-bold text-white">Scanner</h2>
           </div>
 
-          {/* Coluna Direita: Visualização e Detalhes */}
-          <div className="space-y-6">
-            {/* Detalhes do Slot Selecionado */}
-            {selectedSlot && (
-              <>
-                <div className="bg-[#1e1e1e] rounded-xl border border-[#333] p-6">
-                  <h2 className="text-xl font-bold text-white mb-4">Ordens no Slot</h2>
-                  
-                  <div className="space-y-3">
-                    {selectedSlot.items.map(item => {
-                      const progress = item.plannedQuantity > 0 
-                        ? (item.scannedQuantity / item.plannedQuantity) * 100 
-                        : 0;
-                      const isComplete = item.scannedQuantity >= item.plannedQuantity;
+          <form onSubmit={handleScan}>
+            <input
+              type="text"
+              value={scanInput}
+              onChange={e => setScanInput(e.target.value)}
+              placeholder="Escanear código da OP..."
+              className="w-full bg-[#121212] text-white px-5 py-5 rounded-xl border-2 border-[#444] focus:border-[#00ff88] focus:outline-none font-mono text-2xl mb-3 placeholder:text-[#555]"
+              autoFocus
+              disabled={!selectedSlot}
+            />
 
-                      return (
-                        <div
-                          key={item.id}
-                          className={`p-4 rounded-lg border ${
-                            isComplete
-                              ? 'bg-green-500/10 border-green-500/30'
-                              : 'bg-[#121212] border-[#333]'
-                          }`}
-                        >
-                          <div className="flex justify-between items-start mb-2">
-                            <div>
-                              <div className="font-mono text-[#00ff88] font-bold text-sm">
-                                {item.order?.orderNumber || 'OP Desconhecida'}
-                              </div>
-                              {item.order?.project && (
-                                <div className="text-xs text-[#888] mt-1">
-                                  {item.order.project.piNumber}-{item.order.project.item} • {item.order.project.model}
-                                </div>
-                              )}
-                            </div>
-                            {isComplete && (
-                              <CheckCircle2 className="w-5 h-5 text-green-500" />
-                            )}
-                          </div>
+            <button
+              type="submit"
+              disabled={!scanInput || !selectedSlot}
+              className="w-full bg-[#00ff88] hover:bg-[#00dd77] text-[#1a1a1a] font-bold py-5 rounded-xl text-xl transition-colors disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-3"
+            >
+              <Scan className="w-6 h-6" />
+              REGISTRAR PEÇA
+            </button>
+          </form>
 
-                          <div className="mt-3">
-                            <div className="flex justify-between text-xs text-[#888] mb-1">
-                              <span>Progresso</span>
-                              <span className="font-bold">
-                                {item.scannedQuantity}/{item.plannedQuantity} peças
-                              </span>
-                            </div>
-                            <div className="h-2 bg-[#222] rounded-full overflow-hidden">
-                              <div
-                                className={`h-full transition-all duration-500 ${
-                                  isComplete ? 'bg-green-500' : 'bg-[#00ff88]'
-                                }`}
-                                style={{ width: `${Math.min(progress, 100)}%` }}
-                              />
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
+          {/* Resultado do Scan */}
+          {scanResult && (
+            <div className={`mt-4 p-5 rounded-xl border-2 text-lg font-bold ${
+              scanResult.success
+                ? 'bg-green-500/20 border-green-500 text-green-400'
+                : 'bg-red-500/20 border-red-500 text-red-400'
+            }`}>
+              <div className="flex items-center gap-3">
+                {scanResult.success ? <CheckCircle2 className="w-7 h-7" /> : <AlertCircle className="w-7 h-7" />}
+                <span>{scanResult.message}</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* ========== MAPA DE CARRINHOS (GRANDE) ========== */}
+        <div className="bg-[#1e1e1e] rounded-2xl border-2 border-[#333] p-5 mb-4">
+          <div className="flex items-center gap-3 mb-4">
+            <div className="bg-[#00ff88] p-2 rounded-lg">
+              <Layers className="w-7 h-7 text-[#1a1a1a]" />
+            </div>
+            <h2 className="text-2xl font-bold text-white">Mapa de Carrinhos</h2>
+            {cartsSummary && (
+              <div className="ml-auto text-right">
+                <div className="text-3xl font-bold text-[#00ff88]">{cartsSummary.totalCapacitors}</div>
+                <div className="text-sm text-[#888]">peças total</div>
+              </div>
+            )}
+          </div>
+
+          {loadingCarts ? (
+            <div className="flex items-center justify-center py-12">
+              <div className="w-12 h-12 border-4 border-[#00ff88] border-t-transparent rounded-full animate-spin"></div>
+            </div>
+          ) : slotCarts.length === 0 ? (
+            <div className="text-center text-[#666] py-12">
+              <Package className="w-16 h-16 mx-auto mb-3 opacity-50" />
+              <p className="text-xl">Nenhum carrinho alocado</p>
+            </div>
+          ) : (
+            <>
+              {/* Grid de Carrinhos */}
+              <div className="border-2 border-[#333] rounded-xl overflow-hidden">
+                {/* Header */}
+                <div className="bg-[#2a2a2a] p-3 flex">
+                  <div className="w-20 text-base text-[#888] font-bold">Trilho</div>
+                  <div className="flex-1 grid grid-cols-3 gap-3 text-center text-base text-[#888] font-bold">
+                    <span>Fundo</span>
+                    <span>Meio</span>
+                    <span>Porta</span>
                   </div>
                 </div>
 
-                {/* Visualização de Trilhos */}
-                {selectedMachine?.configuration?.railPositions && (
-                  <div className="bg-[#1e1e1e] rounded-xl border border-[#333] p-6">
-                    <h2 className="text-xl font-bold text-white mb-4 flex items-center gap-2">
-                      <Layers className="w-6 h-6 text-[#00ff88]" />
-                      Visualização de Trilhos
-                    </h2>
+                {/* Trilhos */}
+                {(() => {
+                  const railPositions = [...new Set(slotCarts.map(c => c.railPosition))].sort((a, b) => b - a);
+                  
+                  return railPositions.map(railPos => {
+                    const cartsInRail = slotCarts.filter(c => c.railPosition === railPos);
+                    const railHeight = selectedMachine?.configuration?.railPositions?.[railPos] || railPos;
+                    
+                    return (
+                      <div key={railPos} className="flex border-t-2 border-[#333]">
+                        {/* Indicador de trilho */}
+                        <div className="w-20 bg-[#1a1a1a] p-3 flex flex-col justify-center items-center border-r-2 border-[#333]">
+                          <div className="text-lg text-[#00ff88] font-mono font-bold">T{railPos}</div>
+                          <div className="text-xs text-[#666]">{railHeight}mm</div>
+                        </div>
 
-                    <div className="space-y-2">
-                      {visualizeRails(selectedSlot).map((rail, idx) => {
-                        const spaceHeight = calculateSpaceHeight(idx);
-                        
-                        return (
-                          <div key={idx} className="flex items-center gap-3">
-                            <div className="w-16 text-xs text-[#666] font-mono">
-                              Trilho {idx}
-                            </div>
+                        {/* Grid 3 colunas */}
+                        <div className="flex-1 grid grid-cols-3 gap-3 p-3">
+                          {[0, 1, 2].map(colPos => {
+                            const cart = cartsInRail.find(c => c.cartPosition === colPos);
                             
-                            <div className={`flex-1 p-3 rounded-lg border ${
-                              rail.occupied
-                                ? 'bg-[#00ff88]/10 border-[#00ff88]'
-                                : 'bg-[#121212] border-[#333]'
-                            }`}>
-                              <div className="flex justify-between items-center">
-                                <div>
-                                  <div className="text-xs text-[#00ff88] font-mono">
-                                    Posição: {rail.position}mm
+                            if (!cart) {
+                              return (
+                                <div
+                                  key={colPos}
+                                  className="min-h-[180px] bg-[#1a1a1a] rounded-xl border-2 border-dashed border-[#333] flex items-center justify-center"
+                                >
+                                  <span className="text-xl text-[#444]">Vazio</span>
+                                </div>
+                              );
+                            }
+
+                            const isMixed = cart.items && cart.items.length > 1;
+
+                            return (
+                              <div
+                                key={colPos}
+                                className="min-h-[180px] rounded-xl p-4 flex flex-col transition-all"
+                                style={{ 
+                                  borderColor: isMixed ? '#888' : cart.primaryColor,
+                                  borderWidth: '4px',
+                                  borderStyle: 'solid',
+                                  backgroundColor: isMixed ? '#1a1a1a' : `${cart.primaryColor}15`
+                                }}
+                              >
+                                {/* Header */}
+                                <div className="flex justify-between items-start mb-3">
+                                  <div 
+                                    className="text-base font-bold px-3 py-1 rounded"
+                                    style={{ 
+                                      backgroundColor: isMixed ? '#666' : cart.primaryColor, 
+                                      color: isMixed ? '#fff' : '#000' 
+                                    }}
+                                  >
+                                    {cart.heightGroup}
                                   </div>
-                                  {spaceHeight > 0 && (
-                                    <div className="text-xs text-[#666]">
-                                      Espaço: {spaceHeight}mm
+                                  {isMixed && (
+                                    <div className="text-sm bg-yellow-500 text-black px-3 py-1 rounded font-bold">
+                                      MISTO
                                     </div>
                                   )}
                                 </div>
-                                
-                                {rail.occupied && (
-                                  <div className="text-xs text-white font-bold">
-                                    {rail.orderNumber || 'Ocupado'}
-                                  </div>
+
+                                {isMixed ? (
+                                  <>
+                                    {/* Barra de proporções */}
+                                    <div className="flex h-4 rounded-lg overflow-hidden mb-3">
+                                      {cart.items.map((item, idx) => {
+                                        const percentage = (item.quantity / cart.totalQuantity) * 100;
+                                        return (
+                                          <div
+                                            key={idx}
+                                            className="h-full"
+                                            style={{ backgroundColor: item.color, width: `${percentage}%` }}
+                                          />
+                                        );
+                                      })}
+                                    </div>
+                                    
+                                    {/* Lista de TODAS as OPs */}
+                                    <div className="flex-1 flex flex-col gap-2 overflow-auto">
+                                      {cart.items.map((item, idx) => (
+                                        <div key={idx} className="flex items-center gap-3">
+                                          <div 
+                                            className="w-4 h-4 rounded flex-shrink-0"
+                                            style={{ backgroundColor: item.color }}
+                                          />
+                                          <span className="text-[#ccc] truncate font-mono text-sm flex-1">
+                                            {item.orderNumber?.replace('OP-', '')}
+                                          </span>
+                                          <span className="font-bold text-xl" style={{ color: item.color }}>
+                                            {item.quantity}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                    
+                                    {/* Total */}
+                                    <div className="text-center border-t-2 border-[#333] pt-2 mt-2">
+                                      <span className="text-xl font-bold text-white">
+                                        Total: {cart.totalQuantity}
+                                      </span>
+                                    </div>
+                                  </>
+                                ) : (
+                                  <>
+                                    {/* Carrinho único */}
+                                    <div className="flex-1 flex flex-col justify-center text-center">
+                                      <div className="text-5xl font-bold" style={{ color: cart.primaryColor }}>
+                                        {cart.totalQuantity}
+                                      </div>
+                                      <div className="text-lg text-[#888]">peças</div>
+                                    </div>
+
+                                    <div className="text-base text-[#aaa] truncate text-center font-mono">
+                                      {cart.primaryOrderNumber?.replace('OP-', '') || '?'}
+                                    </div>
+                                  </>
                                 )}
                               </div>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-
-                    <div className="mt-4 p-3 bg-[#121212] rounded-lg border border-[#333]">
-                      <div className="text-xs text-[#666]">
-                        <div className="flex items-center gap-2 mb-1">
-                          <div className="w-3 h-3 rounded bg-[#00ff88]"></div>
-                          <span>Trilho ocupado</span>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="w-3 h-3 rounded bg-[#333] border border-[#555]"></div>
-                          <span>Trilho disponível</span>
+                            );
+                          })}
                         </div>
                       </div>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
+                    );
+                  });
+                })()}
+              </div>
 
-            {!selectedSlot && (
-              <div className="bg-[#1e1e1e] rounded-xl border border-[#333] p-12 text-center">
-                <Package className="w-16 h-16 text-[#333] mx-auto mb-4" />
-                <p className="text-[#666]">Selecione um slot para ver os detalhes</p>
+              {/* Legenda */}
+              {cartsSummary && cartsSummary.orders.length > 0 && (
+                <div className="mt-4 p-4 bg-[#121212] rounded-xl border border-[#333]">
+                  <div className="text-base text-[#888] mb-3 font-bold">Legenda por OP:</div>
+                  <div className="flex flex-wrap gap-3">
+                    {cartsSummary.orders.map(order => (
+                      <div 
+                        key={order.id}
+                        className="flex items-center gap-2 px-3 py-2 rounded-lg text-base"
+                        style={{ backgroundColor: `${order.color}25`, borderLeft: `4px solid ${order.color}` }}
+                      >
+                        <span className="font-mono font-bold" style={{ color: order.color }}>
+                          {order.orderNumber}
+                        </span>
+                        <span className="text-[#888] font-bold">
+                          ({order.totalInSlot} pçs)
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* ========== SEÇÕES COLAPSÁVEIS ========== */}
+        
+        {/* Ordens no Slot */}
+        {selectedSlot && (
+          <div className="bg-[#1e1e1e] rounded-2xl border-2 border-[#333] mb-4 overflow-hidden">
+            <button 
+              onClick={() => setShowOrders(!showOrders)}
+              className="w-full p-4 flex items-center justify-between text-white hover:bg-[#252525] transition-colors"
+            >
+              <div className="flex items-center gap-3">
+                <Package className="w-6 h-6 text-[#00ff88]" />
+                <span className="text-xl font-bold">PI's do Ciclo</span>
+                <span className="bg-[#333] text-[#888] px-3 py-1 rounded-full text-sm font-bold">
+                  {selectedSlot.items.length}
+                </span>
+              </div>
+              {showOrders ? <ChevronUp className="w-6 h-6" /> : <ChevronDown className="w-6 h-6" />}
+            </button>
+            
+            {showOrders && (
+              <div className="p-4 pt-0 space-y-3">
+                {selectedSlot.items.map(item => {
+                  const progress = item.plannedQuantity > 0 ? (item.scannedQuantity / item.plannedQuantity) * 100 : 0;
+                  const isComplete = item.scannedQuantity >= item.plannedQuantity;
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`p-4 rounded-xl border-2 ${
+                        isComplete ? 'bg-green-500/10 border-green-500' : 'bg-[#121212] border-[#333]'
+                      }`}
+                    >
+                      <div className="flex justify-between items-start mb-3">
+                        <div>
+                          <div className="font-mono text-[#00ff88] font-bold text-lg">
+                            {item.order?.orderNumber || 'OP Desconhecida'}
+                          </div>
+                          {item.order?.project && (
+                            <div className="text-sm text-[#888] mt-1">
+                              {item.order.project.piNumber} • {item.order.project.model}
+                            </div>
+                          )}
+                        </div>
+                        {isComplete && <CheckCircle2 className="w-8 h-8 text-green-500" />}
+                      </div>
+
+                      <div className="flex justify-between text-base text-[#888] mb-2">
+                        <span>Progresso</span>
+                        <span className="font-bold text-white text-lg">
+                          {item.scannedQuantity}/{item.plannedQuantity}
+                        </span>
+                      </div>
+                      <div className="h-4 bg-[#222] rounded-full overflow-hidden">
+                        <div
+                          className={`h-full transition-all duration-500 ${isComplete ? 'bg-green-500' : 'bg-[#00ff88]'}`}
+                          style={{ width: `${Math.min(progress, 100)}%` }}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
-        </div>
+        )}
+
+
       </div>
     </div>
   );

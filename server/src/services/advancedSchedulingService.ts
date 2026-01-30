@@ -171,6 +171,11 @@ async function scheduleWithAutoclaveAsPivot(
   const conflicts: ScheduleConflict[] = [];
   const warnings: string[] = [];
   
+  // ✅ CORREÇÃO: Tracker interno para evitar ocupação >100%
+  // Rastreia minutos já alocados neste agendamento (antes de salvar no banco)
+  // key: `${stationId}-${date}`, value: minutos alocados
+  const internalAllocationTracker: Map<string, number> = new Map();
+  
   const productionOrderId = order.id;
   const quantityCapacitors = order.quantity_pieces;
   const coilsPerCapacitor = project.coils_per_capacitor || 6;
@@ -332,67 +337,102 @@ async function scheduleWithAutoclaveAsPivot(
     }
   }
   
-  // Usar primeira alocação como referência para JIT reverso (PRÉ-AUTOCLAVE)
-  // ✅ ORDENAR alocações por startTime para pegar a mais cedo
+  // ✅ ORDENAR alocações por startTime para processar em ordem cronológica
   const sortedAllocations = [...autoclaveSlotResult.allocations].sort(
     (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
   );
   
-  const firstAllocation = sortedAllocations[0];
-  if (!firstAllocation) {
+  if (sortedAllocations.length === 0) {
     throw new Error('Nenhuma alocação de autoclave encontrada');
   }
-  const autoclaveStart = new Date(firstAllocation.startTime);
   
-  // 6. AGENDAR PRÉ-AUTOCLAVE (REVERSO - de trás para frente)
-  // ✅ CORREÇÃO: Usar createMultiDaySchedulesBackward para garantir sequência correta
-  let currentEndTime = new Date(autoclaveStart);
+  // 6. AGENDAR PRÉ-AUTOCLAVE POR LOTE (cada lote termina antes do seu ciclo de autoclave)
+  // ✅ CORREÇÃO PRINCIPAL: Iterar sobre CADA alocação de autoclave, não apenas a primeira!
+  // Isso distribui a produção para que cada lote fique pronto próximo do seu ciclo
   
-  for (let i = preAutoclaveStations.length - 1; i >= 0; i--) {
-    const station = preAutoclaveStations[i];
-    if (!station) continue;
+  console.log(`📦 [PRÉ-AUTOCLAVE] Distribuindo produção em ${sortedAllocations.length} lote(s)...`);
+  
+  for (let allocIndex = 0; allocIndex < sortedAllocations.length; allocIndex++) {
+    const allocation = sortedAllocations[allocIndex];
+    if (!allocation) continue;
     
-    const stationTime = stationTimes.find((st: any) => st.stationId === station.id);
-    const timePerUnit = stationTime?.timePerUnit || 10;
-    const setupTime = stationTime?.setupTime || 0;
-    const isBatchStation = BATCH_STATIONS.includes(station.id);
+    // Quantidade de peças DESTE LOTE (não total!)
+    const batchQuantityCapacitors = allocation.quantity;
+    const batchQuantityCoils = batchQuantityCapacitors * coilsPerCapacitor;
     
-    // Determinar quantidade
-    let quantity = (station.order < STATION_FLOW.findIndex(s => s.id === 'montagem-nucleo')) 
-      ? quantityCoils 
-      : quantityCapacitors;
+    // Data limite: início deste ciclo de autoclave
+    const batchAutoclaveStart = new Date(allocation.startTime);
     
-    // Calcular duração
-    let totalDurationMinutes: number;
-    if (isBatchStation) {
-      totalDurationMinutes = setupTime + timePerUnit;
-    } else {
-      totalDurationMinutes = setupTime + (timePerUnit * quantity);
-    }
+    console.log(`  📦 Lote ${allocIndex + 1}: ${batchQuantityCapacitors} capacitores (${batchQuantityCoils} bobinas) para autoclave em ${batchAutoclaveStart.toISOString()}`);
     
-    // Calcular capacidade diária
-    const dailyCapacity = await calculateDailyCapacity(station.id);
+    // Ponto de partida para JIT reverso deste lote
+    let currentEndTime = new Date(batchAutoclaveStart);
     
-    // ✅ CORREÇÃO: Criar schedules de trás para frente (BACKWARD)
-    // O posto DEVE TERMINAR em currentEndTime (antes do próximo posto começar)
-    const stationSchedules = await createMultiDaySchedulesBackward(
-      productionOrderId,
-      station.id,
-      currentEndTime, // targetEndDate - quando DEVE terminar
-      totalDurationMinutes,
-      quantity,
-      dailyCapacity,
-      station.order
-    );
-    
-    allSchedules.push(...stationSchedules);
-    
-    // Atualizar para próxima iteração (reversa)
-    // O próximo posto (mais à esquerda) deve terminar ANTES deste começar
-    if (stationSchedules.length > 0 && stationSchedules[0]) {
-      currentEndTime = new Date(stationSchedules[0].plannedStart);
+    // Loop reverso: Solda-Tampa → Montagem → Bobinagem (de trás para frente)
+    for (let i = preAutoclaveStations.length - 1; i >= 0; i--) {
+      const station = preAutoclaveStations[i];
+      if (!station) continue;
+      
+      const stationTime = stationTimes.find((st: any) => st.stationId === station.id);
+      const timePerUnit = stationTime?.timePerUnit || 10;
+      const setupTime = stationTime?.setupTime || 0;
+      const isBatchStation = BATCH_STATIONS.includes(station.id);
+      
+      // ✅ Quantidade DESTE LOTE (não total!)
+      // Postos antes de montagem-núcleo trabalham com bobinas, depois com capacitores
+      const montagemIndex = STATION_FLOW.findIndex(s => s.id === 'montagem-nucleo');
+      let quantity = (station.order < montagemIndex) 
+        ? batchQuantityCoils 
+        : batchQuantityCapacitors;
+      
+      // Calcular duração para ESTE LOTE
+      let totalDurationMinutes: number;
+      if (isBatchStation) {
+        totalDurationMinutes = setupTime + timePerUnit;
+      } else {
+        totalDurationMinutes = setupTime + (timePerUnit * quantity);
+      }
+      
+      // Calcular capacidade diária
+      const dailyCapacity = await calculateDailyCapacity(station.id);
+      
+      // Criar schedules de trás para frente (BACKWARD) para ESTE LOTE
+      const stationSchedules = await createMultiDaySchedulesBackward(
+        productionOrderId,
+        station.id,
+        currentEndTime, // targetEndDate - quando DEVE terminar (antes da autoclave deste lote)
+        totalDurationMinutes,
+        quantity,
+        dailyCapacity,
+        station.order,
+        internalAllocationTracker // ✅ Passar tracker interno
+      );
+      
+      allSchedules.push(...stationSchedules);
+      
+      // ✅ Atualizar tracker interno com os minutos alocados
+      for (const sch of stationSchedules) {
+        const trackerKey = `${sch.stationId}-${sch.scheduledDate}`;
+        const current = internalAllocationTracker.get(trackerKey) || 0;
+        internalAllocationTracker.set(trackerKey, current + sch.plannedDurationMinutes);
+      }
+      
+      // Log para debug
+      if (stationSchedules.length > 0) {
+        const firstSch = stationSchedules[0];
+        const lastSch = stationSchedules[stationSchedules.length - 1];
+        console.log(`    → ${station.name}: ${quantity} unidades, ${firstSch?.scheduledDate} até ${lastSch?.scheduledDate}`);
+      }
+      
+      // Atualizar para próxima iteração (reversa)
+      // O próximo posto (mais à esquerda) deve terminar ANTES deste começar
+      if (stationSchedules.length > 0 && stationSchedules[0]) {
+        currentEndTime = new Date(stationSchedules[0].plannedStart);
+      }
     }
   }
+  
+  console.log(`✅ [PRÉ-AUTOCLAVE] Produção distribuída em ${sortedAllocations.length} lotes!`);
   
   // 7. AGENDAR PÓS-AUTOCLAVE (FORWARD - EM LOTES POR CICLO DE AUTOCLAVE)
   // ✅ CORREÇÃO: Processar cada lote de autoclave separadamente
@@ -437,10 +477,19 @@ async function scheduleWithAutoclaveAsPivot(
         totalDurationMinutes,
         quantity,
         dailyCapacity,
-        autoclaveIndex + 1 + i
+        autoclaveIndex + 1 + i,
+        undefined, // maxDailyMinutes
+        internalAllocationTracker // ✅ Passar tracker interno
       );
       
       allSchedules.push(...stationSchedules);
+      
+      // ✅ Atualizar tracker interno com os minutos alocados
+      for (const sch of stationSchedules) {
+        const trackerKey = `${sch.stationId}-${sch.scheduledDate}`;
+        const current = internalAllocationTracker.get(trackerKey) || 0;
+        internalAllocationTracker.set(trackerKey, current + sch.plannedDurationMinutes);
+      }
       
       // Warnings para alta ocupação
       for (const sch of stationSchedules) {
@@ -745,7 +794,8 @@ async function createMultiDaySchedulesBackward(
   totalDurationMinutes: number,
   quantity: number,
   dailyCapacity: number,
-  sequenceOrder: number
+  sequenceOrder: number,
+  internalTracker?: Map<string, number> // ✅ NOVO: Tracker interno de alocações
 ): Promise<ProductionSchedule[]> {
   
   const schedules: ProductionSchedule[] = [];
@@ -767,8 +817,9 @@ async function createMultiDaySchedulesBackward(
     safetyCounter++;
     
     const dateStr = currentDate.toISOString().split('T')[0] as string;
+    const trackerKey = `${stationId}-${dateStr}`;
     
-    // Buscar minutos já alocados neste dia
+    // Buscar minutos já alocados neste dia (do banco)
     const { data: existingSchedules } = await supabase
       .from('production_schedules')
       .select('planned_duration_minutes')
@@ -776,10 +827,14 @@ async function createMultiDaySchedulesBackward(
       .eq('scheduled_date', dateStr)
       .in('status', ['planned', 'in-progress']);
 
-    const allocatedMinutes = (existingSchedules || []).reduce(
+    const dbAllocatedMinutes = (existingSchedules || []).reduce(
       (sum, s) => sum + (s.planned_duration_minutes || 0), 
       0
     );
+    
+    // ✅ CORREÇÃO: Somar minutos do banco + minutos já alocados internamente
+    const internalAllocated = internalTracker?.get(trackerKey) || 0;
+    const allocatedMinutes = dbAllocatedMinutes + internalAllocated;
 
     const availableMinutes = Math.max(0, effectiveDailyCapacity - allocatedMinutes);
     
@@ -865,7 +920,8 @@ async function createMultiDaySchedules(
   quantity: number,
   dailyCapacity: number,
   sequenceOrder: number,
-  maxDailyMinutes?: number
+  maxDailyMinutes?: number,
+  internalTracker?: Map<string, number> // ✅ NOVO: Tracker interno de alocações
 ): Promise<ProductionSchedule[]> {
   
   const schedules: ProductionSchedule[] = [];
@@ -882,6 +938,7 @@ async function createMultiDaySchedules(
   
   while (remainingMinutes > 0) {
     const dateStr = currentDate.toISOString().split('T')[0] as string;
+    const trackerKey = `${stationId}-${dateStr}`;
     
     // Buscar minutos já alocados neste dia (do banco)
     const { data: existingSchedules } = await supabase
@@ -891,10 +948,14 @@ async function createMultiDaySchedules(
       .eq('scheduled_date', dateStr)
       .in('status', ['planned', 'in-progress']);
 
-    const allocatedMinutes = (existingSchedules || []).reduce(
+    const dbAllocatedMinutes = (existingSchedules || []).reduce(
       (sum, s) => sum + (s.planned_duration_minutes || 0), 
       0
     );
+    
+    // ✅ CORREÇÃO: Somar minutos do banco + minutos já alocados internamente
+    const internalAllocated = internalTracker?.get(trackerKey) || 0;
+    const allocatedMinutes = dbAllocatedMinutes + internalAllocated;
 
     const availableMinutes = Math.max(0, effectiveDailyCapacity - allocatedMinutes);
     
@@ -1126,8 +1187,8 @@ async function getAutoclaveOccupationByMachine(
         planned_quantity
       )
     `)
-    .gte('start_time', startDate)
-    .lte('end_time', endDate)
+    .lt('start_time', endDate)    // Slot COMEÇA antes do FIM do período
+    .gt('end_time', startDate)    // Slot TERMINA depois do INÍCIO do período
     .in('status', ['planned', 'in-progress']);
     
   if (!slots || slots.length === 0) {

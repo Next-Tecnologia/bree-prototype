@@ -206,6 +206,130 @@ router.post('/autoclave-slots/:slotId/start', async (req, res) => {
 });
 
 /**
+ * GET /api/autoclave-slots/:slotId/carts
+ * Busca carrinhos de um slot com seus itens e posições
+ */
+router.get('/autoclave-slots/:slotId/carts', async (req, res) => {
+  try {
+    const { slotId } = req.params;
+
+    // Buscar carrinhos do slot com seus itens
+    const { data: carts, error: cartsError } = await supabase
+      .from('autoclave_carts')
+      .select(`
+        *,
+        items:autoclave_cart_items (
+          id,
+          production_order_id,
+          quantity,
+          height_group
+        )
+      `)
+      .eq('slot_id', slotId)
+      .order('rail_position', { ascending: true })
+      .order('cart_position', { ascending: true });
+
+    if (cartsError) throw cartsError;
+
+    if (!carts || carts.length === 0) {
+      return res.json({ carts: [], summary: { totalCarts: 0, totalCapacitors: 0, orders: [] } });
+    }
+
+    // Buscar informações das OPs relacionadas
+    const orderIds = [...new Set(
+      carts.flatMap(c => (c.items || []).map((i: any) => i.production_order_id)).filter(Boolean)
+    )];
+
+    let ordersMap: Record<string, any> = {};
+    if (orderIds.length > 0) {
+      const { data: orders } = await supabase
+        .from('production_orders')
+        .select(`
+          id,
+          order_number,
+          quantity_pieces,
+          projects (
+            pi_number,
+            item,
+            model
+          )
+        `)
+        .in('id', orderIds);
+
+      if (orders) {
+        ordersMap = orders.reduce((acc, o) => {
+          acc[o.id] = o;
+          return acc;
+        }, {} as Record<string, any>);
+      }
+    }
+
+    // Gerar cores únicas para cada OP
+    const orderColors: Record<string, string> = {};
+    const colorPalette = [
+      '#00ff88', '#ff6b6b', '#4ecdc4', '#ffe66d', '#a388ee',
+      '#ff8b94', '#91e5a9', '#ffc93c', '#6eb5ff', '#ff9f43'
+    ];
+    orderIds.forEach((id, idx) => {
+      orderColors[id] = colorPalette[idx % colorPalette.length] || '#888888';
+    });
+
+    // Mapear carrinhos com dados enriquecidos
+    const enrichedCarts = carts.map(cart => {
+      const items = (cart.items || []).map((item: any) => {
+        const order = ordersMap[item.production_order_id];
+        return {
+          id: item.id,
+          productionOrderId: item.production_order_id,
+          quantity: item.quantity,
+          heightGroup: item.height_group,
+          orderNumber: order?.order_number || 'OP Desconhecida',
+          piNumber: order?.projects?.pi_number || '?',
+          itemCode: order?.projects?.item || '?',
+          model: order?.projects?.model || 'Modelo ?',
+          color: orderColors[item.production_order_id] || '#888888'
+        };
+      });
+
+      return {
+        id: cart.id,
+        slotId: cart.slot_id,
+        heightGroup: cart.height_group,
+        railPosition: cart.rail_position,
+        cartPosition: cart.cart_position,
+        maxCapacity: cart.max_capacity,
+        currentOccupancy: cart.current_occupancy,
+        items,
+        totalQuantity: items.reduce((sum: number, i: any) => sum + i.quantity, 0),
+        primaryColor: items.length > 0 ? items[0].color : '#888888',
+        primaryOrderNumber: items.length > 0 ? items[0].orderNumber : null
+      };
+    });
+
+    // Calcular resumo
+    const summary = {
+      totalCarts: carts.length,
+      totalCapacitors: enrichedCarts.reduce((sum, c) => sum + c.totalQuantity, 0),
+      orders: orderIds.map(id => ({
+        id,
+        orderNumber: ordersMap[id]?.order_number || 'OP Desconhecida',
+        piNumber: ordersMap[id]?.projects?.pi_number || '?',
+        model: ordersMap[id]?.projects?.model || '?',
+        color: orderColors[id],
+        totalInSlot: enrichedCarts.reduce((sum, c) => 
+          sum + c.items.filter((i: any) => i.productionOrderId === id).reduce((s: number, i: any) => s + i.quantity, 0)
+        , 0)
+      }))
+    };
+
+    res.json({ carts: enrichedCarts, summary });
+  } catch (error) {
+    console.error('Erro ao buscar carrinhos:', error);
+    res.status(500).json({ error: 'Erro ao buscar carrinhos do slot' });
+  }
+});
+
+/**
  * POST /api/autoclave-slots/:slotId/complete
  * Completa um ciclo de autoclave
  */

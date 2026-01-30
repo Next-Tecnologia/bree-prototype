@@ -446,6 +446,8 @@ export interface CartAllocation {
   isShared: boolean;
   slotId?: string;
   slotEndTime?: string;
+  railPosition?: number;  // ✅ Posição do trilho (calculada pelo algoritmo Tetris)
+  cartPosition?: number;  // ✅ Posição horizontal no trilho (0, 1, 2)
 }
 
 export interface CartSearchFilters {
