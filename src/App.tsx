@@ -6,7 +6,9 @@ import { BobinagemStationV2 } from './pages/BobinagemStation';
 import { SoldaEloStationV2 } from './pages/SoldaEloStation';
 import { MontagemNucleoStationV2 } from './pages/MontagemNucleoStation';
 import { SoldaAluminioStationV2 } from './pages/SoldaAluminioStation';
+import { MultiOperatorSoldaAluminioStation } from './pages/MultiOperatorSoldaAluminioStation';
 import { SoldaComponentesStation } from './pages/SoldaComponentesStation';
+import { MultiOperatorSoldaComponentesStation } from './pages/MultiOperatorSoldaComponentesStation';
 import { MontagemCaixaStationV2 } from './pages/MontagemCaixaStation';
 import { TesteSecoStationV2 } from './pages/TesteSecoStation';
 import { SoldaTampaStation } from './pages/SoldaTampaStation';
@@ -89,8 +91,10 @@ export function App() {
         <Route path="/bobinagem" element={<StationWrapper Component={BobinagemStationV2} />} />
         <Route path="/solda-elo" element={<StationWrapper Component={SoldaEloStationV2} />} />
         <Route path="/montagem-nucleo" element={<StationWrapper Component={MontagemNucleoStationV2} />} />
-        <Route path="/solda-aluminio" element={<StationWrapper Component={SoldaAluminioStationV2} />} />
-        <Route path="/solda-componentes" element={<StationWrapper Component={SoldaComponentesStation} />} />
+        <Route path="/solda-aluminio" element={<MultiOperatorSoldaAluminioStation />} />
+        <Route path="/solda-aluminio-single" element={<StationWrapper Component={SoldaAluminioStationV2} />} />
+        <Route path="/solda-componentes" element={<MultiOperatorSoldaComponentesStation />} />
+        <Route path="/solda-componentes-single" element={<StationWrapper Component={SoldaComponentesStation} />} />
         <Route path="/montagem-caixa" element={<StationWrapper Component={MontagemCaixaStationV2} />} />
         <Route path="/teste-seco" element={<StationWrapper Component={TesteSecoStationV2} />} />
         <Route path="/solda-tampa" element={<StationWrapper Component={SoldaTampaStation} />} />

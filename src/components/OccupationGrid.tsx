@@ -26,6 +26,7 @@ interface OccupationGridProps {
   schedules?: any[];
   orders?: any[];
   projects?: any[];
+  selectedOrderId?: string | null;
 }
 
 // Configuração de postos BASE (sem autoclaves individuais)
@@ -48,7 +49,7 @@ const BASE_STATIONS = [
 
 const BATCH_STATIONS = ['autoclave', 'maquina-impregnacao', 'estufa', 'laboratorio', 'pintura'];
 
-export function OccupationGrid({ onDayClick, onViewGantt, schedules = [], orders = [], projects = [] }: OccupationGridProps) {
+  export function OccupationGrid({ onDayClick, onViewGantt, schedules = [], orders = [], projects = [], selectedOrderId = null }: OccupationGridProps) {
   const [loading, setLoading] = useState(true);
   const [occupationData, setOccupationData] = useState<OccupationGridType>({});
   
@@ -358,6 +359,15 @@ export function OccupationGrid({ onDayClick, onViewGantt, schedules = [], orders
                       const today = isToday(date);
                       const isSelected = selectedCell?.stationId === station.id && selectedCell?.date === dateStr;
 
+                      // Highlight da OP Selecionada
+                      const hasSelectedOp = selectedOrderId 
+                        ? schedules.some(s => 
+                            s.productionOrderId === selectedOrderId && 
+                            s.stationId === station.id && 
+                            s.scheduledDate === dateStr
+                          )
+                        : false;
+
                       return (
                         <td 
                           key={date.toISOString()}
@@ -372,6 +382,7 @@ export function OccupationGrid({ onDayClick, onViewGantt, schedules = [], orders
                               ${getCellColor(occupation)}
                               ${today ? 'ring-1 ring-[#00ff88]/30' : ''}
                               ${isSelected ? 'ring-2 ring-[#00ff88] scale-110 z-10' : ''}
+                              ${hasSelectedOp ? 'border-2 border-[#00ff88] shadow-[0_0_10px_rgba(0,255,136,0.3)] z-20 relative' : ''}
                             `}
                           >
                             {occupation !== null && occupation > 0 && (
