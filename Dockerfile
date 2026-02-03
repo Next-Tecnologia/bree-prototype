@@ -14,7 +14,8 @@ WORKDIR /app
 COPY package*.json ./
 
 # Instala dependências (incluindo dev para build)
-RUN npm ci --ignore-scripts
+# --include=dev garante instalação das devDeps mesmo com NODE_ENV=production
+RUN npm ci --include=dev --ignore-scripts
 
 # Copia código fonte do frontend
 COPY index.html ./
@@ -40,7 +41,8 @@ WORKDIR /app
 COPY server/package*.json ./
 
 # Instala dependências (incluindo dev para compilar TypeScript)
-RUN npm ci --ignore-scripts
+# --include=dev garante instalação das devDeps mesmo com NODE_ENV=production
+RUN npm ci --include=dev --ignore-scripts
 
 # Copia código fonte do backend
 COPY server/tsconfig.json ./
