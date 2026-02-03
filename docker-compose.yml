@@ -20,12 +20,12 @@ services:
     container_name: track-prod-local
     
     ports:
-      - "6001:6001"
+      - "7001:7001"
     
     environment:
       # Configuração básica
       NODE_ENV: production
-      PORT: 6001
+      PORT: 7001
       
       # CORS - ajuste conforme necessário
       CORS_ORIGIN: http://localhost:3001

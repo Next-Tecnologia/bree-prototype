@@ -94,7 +94,7 @@ RUN addgroup -g 1001 -S nodejs && \
 USER nodejs
 
 # Expõe porta
-EXPOSE 6001
+EXPOSE 7001
 
 # Healthcheck
 HEALTHCHECK --interval=30s --timeout=3s --start-period=5s --retries=3 \
