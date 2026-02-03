@@ -13,8 +13,8 @@ WORKDIR /app
 # Copia package files do frontend
 COPY package*.json ./
 
-# Instala dependências
-RUN npm ci --only=production --ignore-scripts
+# Instala dependências (incluindo dev para build)
+RUN npm ci --ignore-scripts
 
 # Copia código fonte do frontend
 COPY index.html ./
