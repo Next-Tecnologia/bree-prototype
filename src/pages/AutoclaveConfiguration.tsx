@@ -145,7 +145,7 @@ export function AutoclaveConfiguration() {
         {/* Header */}
         <div className="mb-8">
           <button
-            onClick={() => navigate('/production-planning')}
+            onClick={() => navigate('/planning')}
             className="flex items-center gap-2 text-[#a0a0a0] hover:text-white mb-6 transition-colors group"
           >
             <ArrowLeft className="w-5 h-5 group-hover:-translate-x-1 transition-transform" />

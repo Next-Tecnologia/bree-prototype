@@ -152,7 +152,7 @@ export function CapacityConfiguration() {
         setHasChanges(false);
       }
     } else {
-      navigate('/production-planning');
+      navigate('/planning');
     }
   };
 

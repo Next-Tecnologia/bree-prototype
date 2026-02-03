@@ -150,14 +150,7 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
           </div>
           
           <div className="flex gap-3">
-            <button 
-              onClick={handleScheduleAllOPs}
-              disabled={isScheduling}
-              className="bg-amber-600 text-white px-5 py-3 rounded-lg font-bold hover:bg-amber-700 transition-colors flex items-center gap-2 disabled:opacity-50"
-            >
-              {isScheduling ? <Loader2 className="w-5 h-5 animate-spin" /> : <RefreshCw className="w-5 h-5" />}
-              {isScheduling ? 'Agendando...' : 'Agendar OPs Existentes'}
-            </button>
+
             <button 
               onClick={() => navigate('/autoclave-config')}
               className="bg-[#00ff88] text-[#1a1a1a] px-6 py-3 rounded-lg font-bold hover:bg-[#00dd77] transition-colors flex items-center gap-2"
