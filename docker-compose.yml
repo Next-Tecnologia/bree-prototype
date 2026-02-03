@@ -28,7 +28,7 @@ services:
       PORT: 7001
       
       # CORS - ajuste conforme necessário
-      CORS_ORIGIN: http://localhost:3001
+      CORS_ORIGIN: http://localhost:7001
       
       # Supabase - SUBSTITUA COM SUAS CREDENCIAIS REAIS
       # NUNCA commite estas informações no Git!
