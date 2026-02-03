@@ -8,7 +8,9 @@
  */
 
 // URL base da API (configurável via variável de ambiente)
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001';
+// Em produção, usa string vazia para chamadas relativas à mesma origem
+// Em desenvolvimento, usa localhost:3001
+const API_URL = import.meta.env.VITE_API_URL ?? (import.meta.env.PROD ? '' : 'http://localhost:3001');
 
 /**
  * Helper para realizar requisições HTTP com tratamento de erros
