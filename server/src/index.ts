@@ -12,7 +12,13 @@ import cors from 'cors';
 import helmet from 'helmet';
 import morgan from 'morgan';
 import dotenv from 'dotenv';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { testConnection } from './config/supabase.js';
+
+// Para usar __dirname com ES modules
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
 
 // ============================================
 // CONFIGURAÇÃO DE TIMEZONE
@@ -96,6 +102,22 @@ app.get('/health', (_req: Request, res: Response) => {
   });
 });
 
+// ============================================
+// SERVIR FRONTEND ESTÁTICO (PRODUÇÃO)
+// ============================================
+// Em produção, serve os arquivos estáticos do frontend React
+if (process.env.NODE_ENV === 'production') {
+  const publicPath = path.join(__dirname, '..', 'public');
+  console.log('📦 Servindo arquivos estáticos do frontend em:', publicPath);
+  
+  // Serve arquivos estáticos
+  app.use(express.static(publicPath, {
+    maxAge: '1d', // Cache por 1 dia
+    etag: true,
+    lastModified: true
+  }));
+}
+
 // Rotas da API
 app.use('/api/projects', projectsRouter);
 app.use('/api/stations', stationsRouter);
@@ -116,14 +138,34 @@ app.use('/api/capacity', capacityRouter);
 app.use('/api/advanced-scheduling', advancedSchedulingRouter);
 app.use('/api', autoclavesRouter);
 
-// Rota 404 - Não encontrado
-app.use((req: Request, res: Response) => {
-  res.status(404).json({
-    success: false,
-    error: 'Rota não encontrada',
-    path: req.path
+// ============================================
+// FALLBACK PARA SPA (REACT ROUTER)
+// ============================================
+// Em produção, qualquer rota não-API retorna o index.html do React
+// Isso permite que o React Router funcione corretamente
+if (process.env.NODE_ENV === 'production') {
+  app.get('*', (req: Request, res: Response) => {
+    const indexPath = path.join(__dirname, '..', 'public', 'index.html');
+    res.sendFile(indexPath, (err) => {
+      if (err) {
+        console.error('❌ Erro ao enviar index.html:', err);
+        res.status(500).json({
+          success: false,
+          error: 'Erro ao carregar frontend'
+        });
+      }
+    });
   });
-});
+} else {
+  // Em desenvolvimento, retorna 404 para rotas desconhecidas
+  app.use((req: Request, res: Response) => {
+    res.status(404).json({
+      success: false,
+      error: 'Rota não encontrada',
+      path: req.path
+    });
+  });
+}
 
 // ============================================
 // TRATAMENTO DE ERROS GLOBAL

@@ -1,0 +1,77 @@
+# ============================================
+# DOCKER IGNORE - Otimização de Build
+# ============================================
+
+# Node modules (reinstalados no build)
+node_modules/
+server/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Build outputs (gerados no build)
+dist/
+build/
+server/dist/
+.vite/
+.cache/
+
+# Environment files (configurados no Coolify)
+.env
+.env.local
+.env.development
+.env.production
+.env.test
+server/.env
+server/.env.local
+
+# Git
+.git/
+.gitignore
+.gitattributes
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Testing
+coverage/
+.nyc_output/
+*.test.ts
+*.spec.ts
+__tests__/
+__mocks__/
+
+# Documentation (não necessário em produção)
+docs/
+*.md
+!server/README.md
+
+# Logs
+logs/
+*.log
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Docker
+Dockerfile
+.dockerignore
+docker-compose.yml
+
+# CI/CD
+.github/
+.gitlab-ci.yml
+.travis.yml
+
+# Misc
+.eslintrc.*
+.prettierrc
+.editorconfig
+tsconfig.tsbuildinfo
