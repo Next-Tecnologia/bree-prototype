@@ -341,12 +341,15 @@ export interface BatchOperation {
   id: string;
   stationId: string;
   workItemIds: string[];
+  work_item_ids?: string[]; // Alias snake_case
   operatorId: string;
   startTime: Date;
   endTime?: Date;
   duration?: number;
   countdownDuration?: number;
   status: 'in-progress' | 'completed';
+  machine_id?: string; // ID da máquina (snake_case)
+  machineId?: string; // ID da máquina (camelCase)
 }
 export interface StationQueue {
   stationId: string;
@@ -626,11 +629,15 @@ export interface StartBatchDTO {
   workItemIds: string[];
   operatorId: string;
   countdownDuration?: number;
+  countdownSeconds?: number; // Alias para countdownDuration
+  machineId?: string;
 }
 
 export interface FinishBatchDTO {
   batchId: string;
   status?: BatchStatus;
+  operationType?: string;
+  skipStationUpdate?: boolean;
 }
 
 export interface QualityTestDTO {
@@ -646,6 +653,7 @@ export interface QualityTestDTO {
   canRecover?: boolean;
   measurements?: Record<string, any>;
   notes?: string;
+  testData?: Record<string, any>;
 }
 
 export interface QualityRecord {
