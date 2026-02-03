@@ -54,7 +54,7 @@ dotenv.config();
 
 // Configurações
 const PORT = process.env.PORT || 3001;
-const CORS_ORIGIN = process.env.CORS_ORIGIN || 'http://localhost:5173';
+const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 
 // Cria aplicação Express
 const app = express();
@@ -65,12 +65,7 @@ const app = express();
 
 // Segurança HTTP headers
 app.use(helmet({
-  contentSecurityPolicy: {
-    directives: {
-      ...helmet.contentSecurityPolicy.getDefaultDirectives(),
-      "frame-ancestors": ["'self'", CORS_ORIGIN],
-    },
-  },
+  contentSecurityPolicy: false, // Desabilita CSP para permitir carregamento de assets
   crossOriginResourcePolicy: { policy: "cross-origin" },
 }));
 
