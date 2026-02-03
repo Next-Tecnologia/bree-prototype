@@ -10,7 +10,7 @@
  */
 
 import { supabase } from '../config/supabase.js';
-import { calculateDailyCapacity, getCapacityByStation } from './capacityService.js';
+import { calculateDailyCapacity } from './capacityService.js';
 import * as autoclaveService from './autoclaveService.js';
 
 // ============================================
@@ -114,7 +114,9 @@ const BATCH_STATIONS = ['autoclave', 'maquina-impregnacao', 'estufa', 'laborator
  * 4. Respeita lógica de elo fusível e tipo de ciclo
  */
 export async function scheduleProductionOrder(request: ScheduleRequest): Promise<ScheduleResult> {
-  const { productionOrderId, startDate, priority } = request;
+  // Desestruturação removida para evitar warning de variáveis não usadas
+  // Acesso direto via request.productionOrderId, request.startDate, request.priority
+  const { productionOrderId } = request;
 
   // 1. Buscar dados da OP e projeto
   const { data: order, error: orderError } = await supabase
@@ -150,12 +152,12 @@ export async function scheduleProductionOrder(request: ScheduleRequest): Promise
   // 🔥 CP 3.1: Se projeto tem autoclave_cycle_type, usar agendamento com pivô
   if (project.autoclave_cycle_type) {
     console.log('✅ [AGENDAMENTO] Usando fluxo com AUTOCLAVE COMO PIVÔ');
-    return await scheduleWithAutoclaveAsPivot(order, project, startDate, priority || 0);
+    return await scheduleWithAutoclaveAsPivot(order, project, request.startDate, request.priority || 0);
   }
   
   // Caso contrário, usar agendamento forward tradicional (fallback)
   console.log('⚠️ [AGENDAMENTO] Usando fluxo TRADICIONAL (fallback) - autoclave_cycle_type não definido');
-  return await scheduleForwardTraditional(order, project, startDate, priority || 0);
+  return await scheduleForwardTraditional(order, project, request.startDate, request.priority || 0);
 }
 
 /**
@@ -164,8 +166,8 @@ export async function scheduleProductionOrder(request: ScheduleRequest): Promise
 async function scheduleWithAutoclaveAsPivot(
   order: any,
   project: any,
-  startDate: string | undefined,
-  priority: number
+  _startDate: string | undefined,
+  _priority: number
 ): Promise<ScheduleResult> {
   const allSchedules: ProductionSchedule[] = [];
   const conflicts: ScheduleConflict[] = [];
@@ -179,7 +181,6 @@ async function scheduleWithAutoclaveAsPivot(
   const productionOrderId = order.id;
   const quantityCapacitors = order.quantity_pieces;
   const coilsPerCapacitor = project.coils_per_capacitor || 6;
-  const quantityCoils = quantityCapacitors * coilsPerCapacitor;
   const stationTimes = project.station_times || [];
   const hasFuseLink = project.has_fuse_link || false;
   const autoclaveCycleType = project.autoclave_cycle_type;
@@ -250,7 +251,7 @@ async function scheduleWithAutoclaveAsPivot(
   
   const autoclaveSlotResult = {
     allocations: (slotsData || []).map(slot => {
-      const machine = machinesData?.find(m => m.id === slot.machine_id);
+      const machine = machinesData?.find((m: any) => m.id === slot.machine_id);
       const quantity = cartResult.allocations
         .filter(a => a.slotId === slot.id)
         .reduce((sum, a) => sum + a.quantity, 0);
@@ -754,28 +755,6 @@ async function scheduleForwardTraditional(
  * Se o processo cabe em 1 dia → 1 schedule
  * Se o processo NÃO cabe → múltiplos schedules, um por dia
  */
-/**
- * Helper para calcular data de início reversa (Just-in-Time)
- */
-async function calculateStartDateBackward(
-  stationId: string,
-  targetEndDate: Date,
-  totalDurationMinutes: number
-): Promise<Date> {
-  const dailyCapacity = await calculateDailyCapacity(stationId);
-  const effectiveCapacity = dailyCapacity > 0 ? dailyCapacity : 480;
-  
-  // Quantos dias inteiros de trabalho são necessários
-  const daysNeeded = Math.ceil(totalDurationMinutes / effectiveCapacity);
-  
-  // Subtrair dias da data alvo (aproximação segura)
-  // Em uma implementação perfeita, iteraríamos descontando fins de semana
-  const startDate = new Date(targetEndDate);
-  startDate.setDate(startDate.getDate() - daysNeeded + 1);
-  startDate.setHours(8, 0, 0, 0);
-  
-  return startDate;
-}
 
 /**
  * ✅ NOVA FUNÇÃO: Cria schedules de trás para frente (BACKWARD)
@@ -833,7 +812,7 @@ async function createMultiDaySchedulesBackward(
     );
     
     // ✅ CORREÇÃO: Somar minutos do banco + minutos já alocados internamente
-    const internalAllocated = internalTracker?.get(trackerKey) || 0;
+    const internalAllocated = internalTracker ? (internalTracker.get(trackerKey) || 0) : 0;
     const allocatedMinutes = dbAllocatedMinutes + internalAllocated;
 
     const availableMinutes = Math.max(0, effectiveDailyCapacity - allocatedMinutes);
@@ -954,7 +933,7 @@ async function createMultiDaySchedules(
     );
     
     // ✅ CORREÇÃO: Somar minutos do banco + minutos já alocados internamente
-    const internalAllocated = internalTracker?.get(trackerKey) || 0;
+    const internalAllocated = internalTracker ? (internalTracker.get(trackerKey) || 0) : 0;
     const allocatedMinutes = dbAllocatedMinutes + internalAllocated;
 
     const availableMinutes = Math.max(0, effectiveDailyCapacity - allocatedMinutes);
@@ -1073,7 +1052,8 @@ export async function getSchedulesByOrder(productionOrderId: string): Promise<Pr
 
   if (error) throw error;
 
-  return (data || []).map(mapScheduleFromDB);
+  const schedules = (data || []).map(mapScheduleFromDB);
+  return await enrichAutoclaveSchedules(schedules);
 }
 
 /**
@@ -1099,7 +1079,63 @@ export async function getAllActiveSchedules(): Promise<ProductionSchedule[]> {
 
   if (error) throw error;
 
-  return (data || []).map(mapScheduleFromDB);
+  const schedules = (data || []).map(mapScheduleFromDB);
+  return await enrichAutoclaveSchedules(schedules);
+}
+
+/**
+ * Helper para enriquecer schedules de autoclave com o nome da máquina
+ * Resolve o problema de visualização no Grid de Ocupação
+ */
+async function enrichAutoclaveSchedules(schedules: ProductionSchedule[]): Promise<ProductionSchedule[]> {
+  const autoclaveSchedules = schedules.filter(s => s.stationId === 'autoclave');
+  if (autoclaveSchedules.length === 0) return schedules;
+
+  // Extract unique Slot IDs from notes
+  const slotIds = [...new Set(
+    autoclaveSchedules
+      .map(s => s.notes)
+      .filter(notes => notes && notes.length > 10) // Basic validation for UUID
+  )];
+
+  if (slotIds.length === 0) return schedules;
+
+  // Fetch slots
+  const { data: slots } = await supabase
+    .from('autoclave_slots')
+    .select('id, machine_id')
+    .in('id', slotIds);
+
+  if (!slots || slots.length === 0) return schedules;
+
+  // Fetch machines
+  const machineIds = [...new Set(slots.map(s => s.machine_id))];
+  const { data: machines } = await supabase
+    .from('machines')
+    .select('id, name')
+    .in('id', machineIds);
+
+  if (!machines) return schedules;
+
+  // Create lookup map: SlotID -> MachineName
+  const slotMachineMap: Record<string, string> = {};
+  slots.forEach(slot => {
+    const machine = machines.find((m: any) => m.id === slot.machine_id);
+    if (machine) {
+      slotMachineMap[slot.id] = machine.name;
+    }
+  });
+
+  // Update schedules
+  return schedules.map(s => {
+    if (s.stationId === 'autoclave' && s.notes && slotMachineMap[s.notes]) {
+      return {
+        ...s,
+        stationId: `autoclave-${slotMachineMap[s.notes]}`
+      };
+    }
+    return s;
+  });
 }
 
 /**
@@ -1145,8 +1181,13 @@ export async function getOccupationGrid(startDate: string, endDate: string): Pro
   const autoclaveLoads = await getAutoclaveOccupationByMachine(startDate, endDate);
   
   // Adicionar ao grid com chaves específicas (autoclave-AC1, autoclave-AC2, etc.)
-  for (const [machineKey, dateLoads] of Object.entries(autoclaveLoads)) {
-    grid[machineKey] = dateLoads;
+  if (autoclaveLoads) {
+    for (const [machineKey, dateLoads] of Object.entries(autoclaveLoads as any)) {
+      if (dateLoads) {
+        // @ts-ignore
+        grid[machineKey] = dateLoads as { [date: string]: DailyStationLoad };
+      }
+    }
   }
   
   // Remover a linha agregada "autoclave" se existir (vamos mostrar as individuais)
@@ -1275,11 +1316,18 @@ async function getAutoclaveOccupationByMachine(
     // podemos processar cada registro diretamente para a data correspondente.
     const date = schedule.scheduled_date;
     const durationMinutes = schedule.planned_duration_minutes || 0;
+
+    // Garantir que a chave da máquina existe
+    if (!result[machineKey]) {
+      result[machineKey] = {};
+    }
     
-    // Criar entrada se não existir
-    if (!result[machineKey][date]) {
-        result[machineKey][date] = {
-            id: `${machineKey}-${date}`,
+    // Criar entrada se não existir - verificar se machineKey existe primeiro
+    if (result[machineKey]) {
+      const machineEntry = result[machineKey];
+      if (machineEntry && !machineEntry[date]) {
+          machineEntry[date] = {
+              id: `${machineKey}-${date}`,
             stationId: machineKey,
             loadDate: date,
             totalCapacityMinutes: 1440, // Capacidade diária total (24h) para Autoclave
@@ -1288,26 +1336,34 @@ async function getAutoclaveOccupationByMachine(
             occupationPercent: 0,
             projectsCount: 0,
             ordersCount: 0,
-            updatedAt: new Date().toISOString()
-        };
+              updatedAt: new Date().toISOString()
+          };
+      }
     }
     
     // Acumular carga APENAS se este slot ainda não foi contabilizado neste dia
     const trackerKey = `${machineKey}-${date}`;
     if (!slotTracker[trackerKey]) slotTracker[trackerKey] = new Set();
     
-    if (!slotTracker[trackerKey].has(relatedSlot.id)) {
-        result[machineKey][date].allocatedMinutes += durationMinutes;
+    // ✅ Verificação de segurança para evitar erro "possibly undefined"
+    const machineLoad = result[machineKey]?.[date];
+    if (machineLoad && !slotTracker[trackerKey].has(relatedSlot.id)) {
+        machineLoad.allocatedMinutes += durationMinutes;
         slotTracker[trackerKey].add(relatedSlot.id);
     }
     
-    result[machineKey][date].ordersCount += 1;
+    if (machineLoad) {
+      machineLoad.ordersCount += 1;
+    }
   }
   
   // Calcular percentuais
   for (const machineKey of Object.keys(result)) {
-    for (const date of Object.keys(result[machineKey])) {
-      const load = result[machineKey][date];
+    const machineData = result[machineKey];
+    if (!machineData) continue; // ✅ Guard clause para evitar erro "possibly undefined"
+    
+    for (const date of Object.keys(machineData)) {
+      const load = machineData[date];
       if (load) {
         load.availableMinutes = load.totalCapacityMinutes - load.allocatedMinutes;
         load.occupationPercent = load.totalCapacityMinutes > 0

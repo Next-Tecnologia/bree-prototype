@@ -74,6 +74,28 @@ const BATCH_STATIONS = ['autoclave', 'maquina-impregnacao', 'estufa', 'laborator
   const [cellProjects, setCellProjects] = useState<ProjectForDay[]>([]);
   const [loadingCell, setLoadingCell] = useState(false);
 
+  // ✅ OTIMIZAÇÃO: Mapa de presença da OP selecionada (StationId-Date -> Status)
+  const selectedOpMap = useMemo(() => {
+    const map = new Map<string, string>();
+    
+    if (!selectedOrderId || !schedules.length) return map;
+
+    // Filtrar apenas uma vez
+    const opSchedules = schedules.filter(s => s.productionOrderId === selectedOrderId);
+    
+    opSchedules.forEach(s => {
+      const key = `${s.stationId}-${s.scheduledDate}`;
+      // Se já existe e o novo é 'completed', mantemos. Se não, atualizamos.
+      // Prioridade: completed > in-progress > planned
+      const current = map.get(key);
+      if (!current || s.status === 'completed' || (s.status === 'in-progress' && current === 'planned')) {
+        map.set(key, s.status);
+      }
+    });
+    
+    return map;
+  }, [selectedOrderId, schedules]);
+
   // ✅ Construir lista dinâmica de estações (incluindo autoclaves individuais)
   const STATIONS = useMemo(() => {
     // Extrair autoclaves individuais do occupationData
@@ -359,14 +381,10 @@ const BATCH_STATIONS = ['autoclave', 'maquina-impregnacao', 'estufa', 'laborator
                       const today = isToday(date);
                       const isSelected = selectedCell?.stationId === station.id && selectedCell?.date === dateStr;
 
-                      // Highlight da OP Selecionada
-                      const hasSelectedOp = selectedOrderId 
-                        ? schedules.some(s => 
-                            s.productionOrderId === selectedOrderId && 
-                            s.stationId === station.id && 
-                            s.scheduledDate === dateStr
-                          )
-                        : false;
+                      // Highlight da OP Selecionada (Usando Map Otimizado)
+                      const cellKey = `${station.id}-${dateStr}`;
+                      const selectedOpStatus = selectedOpMap.get(cellKey);
+                      const hasSelectedOp = !!selectedOpStatus;
 
                       return (
                         <td 
@@ -378,13 +396,21 @@ const BATCH_STATIONS = ['autoclave', 'maquina-impregnacao', 'estufa', 'laborator
                             onMouseEnter={(e) => handleMouseEnter(e, station.id, date)}
                             onMouseLeave={handleMouseLeave}
                             className={`
-                              w-full h-10 flex items-center justify-center cursor-pointer transition-all
+                              w-full h-10 flex items-center justify-center cursor-pointer transition-all relative
                               ${getCellColor(occupation)}
                               ${today ? 'ring-1 ring-[#00ff88]/30' : ''}
-                              ${isSelected ? 'ring-2 ring-[#00ff88] scale-110 z-10' : ''}
-                              ${hasSelectedOp ? 'border-2 border-[#00ff88] shadow-[0_0_10px_rgba(0,255,136,0.3)] z-20 relative' : ''}
+                              ${isSelected ? 'ring-2 ring-[#00ff88] scale-110 z-30' : ''}
+                              ${hasSelectedOp ? 'z-20' : ''}
                             `}
                           >
+                            {/* Indicador de Status da OP Selecionada */}
+                            {hasSelectedOp && (
+                              <div className={`absolute inset-0 border-2 pointer-events-none transition-all
+                                ${selectedOpStatus === 'completed' ? 'border-green-500 bg-green-500/10' : 
+                                  selectedOpStatus === 'in-progress' ? 'border-blue-500 bg-blue-500/10 animate-pulse' : 
+                                  'border-white/60 border-dashed bg-white/5'}
+                              `} />
+                            )}
                             {occupation !== null && occupation > 0 && (
                               <span className={`text-[10px] font-bold ${
                                 occupation > 100 ? 'text-purple-300' :
