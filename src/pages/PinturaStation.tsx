@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Play, Square, CheckCircle, Package, ArrowRight, PaintBucket, Wind, Layers, Plus, X, AlertCircle } from 'lucide-react';
+import { CheckCircle, Package, ArrowRight, PaintBucket, Wind, Layers, Plus, X } from 'lucide-react';
 import { StationLayout } from '../components/Layout/StationLayout';
 import { useStationLogic } from '../hooks/useStationLogic';
 import { TimerDisplay } from '../components/TimerDisplay';
@@ -294,7 +294,7 @@ export function PinturaStation() {
                 </form>
               </div>
 
-              <div className="flex-1 overflow-y-auto space-y-2 border border-[#3a3a3a] rounded-lg p-2 bg-[#1f1f1f]">
+              <div className="flex-1 max-h-[500px] overflow-y-auto space-y-2 border border-[#3a3a3a] rounded-lg p-2 bg-[#1f1f1f]">
                  {batchItems.length === 0 ? (
                     <div className="h-full flex items-center justify-center text-[#555] italic">
                         Nenhuma peça carregada

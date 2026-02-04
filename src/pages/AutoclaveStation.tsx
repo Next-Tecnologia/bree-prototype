@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
-import { ArrowLeft, Scan, Package, AlertCircle, CheckCircle2, Clock, Layers, Info, ChevronDown, ChevronUp } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { ArrowLeft, Scan, Package, AlertCircle, CheckCircle2, Clock, Layers, ChevronDown, ChevronUp, RefreshCw, Settings2 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { Machine } from '../types';
+import { AutoclaveManualStation } from '../components/Station/AutoclaveManualStation';
 
 interface AutoclaveSlot {
   id: string;
@@ -69,6 +70,7 @@ interface CartsSummary {
 
 export function AutoclaveStationV2() {
   const navigate = useNavigate();
+  const [isManualMode, setIsManualMode] = useState(false);
   const [machines, setMachines] = useState<Machine[]>([]);
   const [selectedMachine, setSelectedMachine] = useState<Machine | null>(null);
   const [activeSlots, setActiveSlots] = useState<AutoclaveSlot[]>([]);
@@ -83,7 +85,6 @@ export function AutoclaveStationV2() {
   const [loadingCarts, setLoadingCarts] = useState(false);
   
   // Estado para expandir/colapsar seções
-  const [showSlots, setShowSlots] = useState(false);
   const [showOrders, setShowOrders] = useState(false);
 
   useEffect(() => {
@@ -226,6 +227,39 @@ export function AutoclaveStationV2() {
     }
   };
 
+  // ✅ Modo Manual (Piloto)
+  if (isManualMode) {
+    return (
+      <div className="min-h-screen bg-[#121212]">
+        <div className="p-4 border-b border-[#333] flex justify-between items-center bg-[#1a1a1a]">
+          <button
+            onClick={() => navigate('/')}
+            className="flex items-center gap-2 text-[#888] hover:text-white p-2"
+          >
+            <ArrowLeft className="w-5 h-5" />
+            <span className="font-medium">Voltar</span>
+          </button>
+          
+          <div className="flex items-center gap-4">
+            <span className="text-[#00ff88] font-bold bg-[#00ff88]/10 px-3 py-1 rounded-lg border border-[#00ff88]/30">
+              MODO PILOTO (MANUAL)
+            </span>
+            <button
+              onClick={() => setIsManualMode(false)}
+              className="flex items-center gap-2 bg-[#333] hover:bg-[#444] text-white px-4 py-2 rounded-lg transition-colors border border-[#555]"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Alternar para Planejamento
+            </button>
+          </div>
+        </div>
+        <div className="p-4">
+          <AutoclaveManualStation />
+        </div>
+      </div>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="min-h-screen bg-[#121212] flex items-center justify-center text-white">
@@ -251,10 +285,19 @@ export function AutoclaveStationV2() {
             <span className="text-lg font-medium">Voltar</span>
           </button>
           
-          <div className="text-right">
-            <h1 className="text-2xl font-bold text-white">AUTOCLAVE</h1>
-            <div className="text-[#00ff88] text-sm font-mono">
-              {selectedMachine?.name || 'Selecione'}
+          <div className="flex items-center gap-4">
+            <button
+              onClick={() => setIsManualMode(true)}
+              className="flex items-center gap-2 bg-[#2a2a2a] hover:bg-[#333] text-[#a0a0a0] hover:text-white px-4 py-2 rounded-lg transition-colors border border-[#444]"
+            >
+              <Settings2 className="w-4 h-4" />
+              Modo Manual
+            </button>
+            <div className="text-right">
+              <h1 className="text-2xl font-bold text-white">AUTOCLAVE</h1>
+              <div className="text-[#00ff88] text-sm font-mono">
+                {selectedMachine?.name || 'Selecione'}
+              </div>
             </div>
           </div>
         </div>

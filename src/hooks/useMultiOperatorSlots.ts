@@ -97,7 +97,7 @@ export function useMultiOperatorSlots({
         // Buscar fila
         const queue = await api.stations.getQueue(stationId);
         
-        // Buscar produção do dia
+        // Buscar produção do dia (START e FINISH para calcular tempo médio)
         const today = new Date();
         today.setHours(0, 0, 0, 0);
         
@@ -107,34 +107,61 @@ export function useMultiOperatorSlots({
           limit: 1000
         });
         
+        // 1. Total Produzido Hoje
         const produced = history
           .filter((log: any) => log.action === 'FINISH' && log.quantity > 0)
           .reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
 
-        // Contar operadores ativos
+        // 2. Contar operadores ativos (Slots ocupados)
         const activeOps = slots.filter(s => s.state !== 'idle' && s.state !== 'error').length;
 
-        // Calcular ritmo atual (últimas 2 horas)
-        const twoHoursAgo = Date.now() - (2 * 60 * 60 * 1000);
-        const recentProduction = history.filter((log: any) => 
-          new Date(log.timestamp).getTime() > twoHoursAgo &&
-          log.action === 'FINISH' && 
-          log.quantity > 0
-        );
-        const recentCount = recentProduction.reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
-        const currentRate = recentCount > 0 ? (recentCount / 2) : 0; // unidades/hora
+        // 3. Calcular Tempo Médio (Cycle Time Real)
+        // Agrupar logs por session_id para parear START e FINISH
+        const sessions: Record<string, { start?: number; end?: number }> = {};
+        history.forEach((log: any) => {
+             if (!log.session_id) return;
+             if (!sessions[log.session_id]) sessions[log.session_id] = {};
+             
+             const time = new Date(log.timestamp).getTime();
+             if (log.action === 'START') sessions[log.session_id].start = time;
+             if (log.action === 'FINISH') sessions[log.session_id].end = time;
+        });
 
-        // Calcular tempo médio
-        const avgTime = recentProduction.length > 0
-          ? recentProduction.reduce((sum: number, log: any) => sum + (log.duration_seconds || 0), 0) / recentProduction.length
-          : 0;
+        // Filtrar sessões completas e calcular durações
+        const durations = Object.values(sessions)
+             .filter(s => s.start && s.end && s.end > s.start)
+             .map(s => (s.end! - s.start!) / 1000); // em segundos
+
+        // Média aritmética das durações
+        const averageTimePerItem = durations.length > 0
+             ? durations.reduce((a, b) => a + b, 0) / durations.length
+             : 0;
+
+        // 4. Calcular Ritmo Atual (Janela Móvel de 20 minutos)
+        // Mais responsivo, similar ao "instantâneo" da bobinagem
+        const WINDOW_MINUTES = 20;
+        const WINDOW_MS = WINDOW_MINUTES * 60 * 1000;
+        const now = Date.now();
+        const windowStart = now - WINDOW_MS;
+
+        const recentFinishes = history.filter((log: any) => 
+             log.action === 'FINISH' && 
+             log.quantity > 0 && 
+             new Date(log.timestamp).getTime() > windowStart
+        );
+        
+        const recentCount = recentFinishes.reduce((sum: number, log: any) => sum + (log.quantity || 0), 0);
+        
+        // Extrapolar para Hora: (Qtd / Minutos) * 60
+        // Ex: 5 peças em 30 min = 10 peças/hora
+        const currentRate = recentCount * (60 / WINDOW_MINUTES);
 
         setGlobalMetrics({
           totalProducedToday: produced,
-          currentRate,
+          currentRate, // Agora reflete o ritmo dos últimos 30 min
           queueSize: queue.length,
           activeOperators: activeOps,
-          averageTimePerItem: avgTime
+          averageTimePerItem // Agora calculado corretamente via START/FINISH
         });
       } catch (error) {
         console.error('Erro ao atualizar métricas:', error);

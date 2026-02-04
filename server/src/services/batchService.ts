@@ -220,6 +220,10 @@ export async function finishBatch(data: FinishBatchDTO): Promise<BatchOperation>
       // Injetar dados de operação (se fornecidos) para controle de fluxo condicional
       const projectData = {
         ...dbProjectData,
+        // ✅ Mapear seleção manual para autoclave_cycle_type (controla o fluxo)
+        autoclave_cycle_type: data.operationType === 'Secagem' ? 'secagem' : 
+                              data.operationType === 'Impregnação' ? 'impregnacao' : 
+                              dbProjectData?.autoclave_cycle_type,
         requires_drying: data.operationType === 'Secagem' // Sobrescreve/Define requires_drying baseado na operação
       };
       
