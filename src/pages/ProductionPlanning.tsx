@@ -7,9 +7,8 @@ import {
   ChevronDown,
   ChevronUp,
   Package,
-  RefreshCw,
-  Loader2,
-  Settings
+  Settings,
+  Trash2
 } from 'lucide-react';
 import { api } from '../services/api';
 import { Project, ProductionOrder } from '../types';
@@ -35,9 +34,6 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
   const [newOrderQuantity, setNewOrderQuantity] = useState('');
   const [newOrderDate, setNewOrderDate] = useState('');
   
-  // Loading para agendar OPs
-  const [isScheduling, setIsScheduling] = useState(false);
-
   // Carregar dados
   useEffect(() => {
     loadData();
@@ -108,24 +104,43 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
     }
   };
 
+  const handleDeleteOrder = async (e: React.MouseEvent, orderId: string, orderNumber: string) => {
+    e.stopPropagation();
+    
+    if (!confirm(`Tem certeza que deseja excluir a OP ${orderNumber}?\n\nIsso removerá todos os agendamentos associados e liberará espaço no planejamento.`)) {
+      return;
+    }
+
+    try {
+      await api.productionOrders.delete(orderId);
+      
+      // Recarregar dados
+      await loadData();
+      
+      // Atualizar lista local de projetos expandidos
+      setProjectOrders(prev => {
+        const newProjectOrders = { ...prev };
+        for (const pid in newProjectOrders) {
+          newProjectOrders[pid] = newProjectOrders[pid].filter(o => o.id !== orderId);
+        }
+        return newProjectOrders;
+      });
+
+      // Se a OP excluída estava selecionada, limpar seleção
+      if (selectedOrderId === orderId) {
+        setSelectedOrderId(null);
+      }
+      
+      // alert('Ordem de Produção excluída com sucesso!');
+    } catch (error) {
+      console.error('Erro ao excluir OP:', error);
+      alert('Erro ao excluir OP');
+    }
+  };
+
   const handleBack = () => {
     if (onBack) onBack();
     else navigate('/');
-  };
-
-  // Agendar todas as OPs não agendadas
-  const handleScheduleAllOPs = async () => {
-    setIsScheduling(true);
-    try {
-      const result = await api.advancedScheduling.scheduleAllUnscheduled();
-      alert(`Agendamento concluído!\n✅ Agendadas: ${result.scheduled}\n❌ Falhas: ${result.failed}\nTotal: ${result.total}`);
-      await loadData();
-    } catch (error) {
-      console.error('Erro ao agendar OPs:', error);
-      alert('Erro ao agendar OPs');
-    } finally {
-      setIsScheduling(false);
-    }
   };
 
   return (
@@ -319,15 +334,25 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
                                               </span>
                                             )}
                                           </div>
-                                          <span className={`text-[10px] px-2 py-0.5 rounded ${
-                                            op.status === 'completed' ? 'bg-green-500/20 text-green-400' :
-                                            op.status === 'in-progress' ? 'bg-blue-500/20 text-blue-400' :
-                                            'bg-gray-500/20 text-gray-400'
-                                          }`}>
-                                            {op.status === 'planned' ? 'Planejado' :
-                                             op.status === 'in-progress' ? 'Em Progresso' :
-                                             op.status === 'completed' ? 'Concluído' : op.status}
-                                          </span>
+                                          <div className="flex items-center gap-2">
+                                            <span className={`text-[10px] px-2 py-0.5 rounded ${
+                                              op.status === 'completed' ? 'bg-green-500/20 text-green-400' :
+                                              op.status === 'in-progress' ? 'bg-blue-500/20 text-blue-400' :
+                                              'bg-gray-500/20 text-gray-400'
+                                            }`}>
+                                              {op.status === 'planned' ? 'Planejado' :
+                                              op.status === 'in-progress' ? 'Em Progresso' :
+                                              op.status === 'completed' ? 'Concluído' : op.status}
+                                            </span>
+                                            
+                                            <button 
+                                              onClick={(e) => handleDeleteOrder(e, op.id!, op.orderNumber)}
+                                              className="p-1 text-[#444] hover:text-red-500 hover:bg-red-500/10 rounded transition-colors"
+                                              title="Excluir Ordem de Produção"
+                                            >
+                                              <Trash2 className="w-3 h-3" />
+                                            </button>
+                                          </div>
                                         </div>
                                         
                                         <div className="space-y-1 text-xs text-[#aaa]">

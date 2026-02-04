@@ -28,6 +28,11 @@ async function fetchAPI<T = any>(
       },
     });
 
+    // Se for 204 No Content, retorna null
+    if (response.status === 204) {
+      return null as any;
+    }
+
     // Tenta parsear a resposta como JSON
     const data = await response.json();
 
@@ -780,6 +785,11 @@ export const api = {
       fetchAPI(`${API_URL}/api/production-orders/${id}/status`, {
         method: 'PATCH',
         body: JSON.stringify({ status }),
+      }),
+
+    delete: (id: string) => 
+      fetchAPI(`${API_URL}/api/production-orders/${id}`, {
+        method: 'DELETE',
       }),
   },
 

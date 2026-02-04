@@ -56,4 +56,17 @@ router.patch('/:id/status', async (req, res) => {
   }
 });
 
+/**
+ * Exclui logicamente uma OP
+ * DELETE /api/production-orders/:id
+ */
+router.delete('/:id', async (req, res) => {
+  try {
+    await productionOrderService.softDeleteOrder(req.params.id);
+    res.status(204).send();
+  } catch (error: any) {
+    res.status(400).json({ error: error.message });
+  }
+});
+
 export default router;

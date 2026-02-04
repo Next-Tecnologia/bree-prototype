@@ -57,7 +57,6 @@ export function StationLayout({
   const [backendProjects, setBackendProjects] = useState<Project[]>([]);
   const [projectOPs, setProjectOPs] = useState<any[]>([]); // OPs do projeto selecionado
   const [currentStation, setCurrentStation] = useState<Station | null>(null);
-  const [isLoadingData, setIsLoadingData] = useState(false);
 
   // Session Recovery
   const [showRecoveryModal, setShowRecoveryModal] = useState(false);
@@ -66,44 +65,10 @@ export function StationLayout({
   // Tab Monitoring & Operator Lock
   const [showOperatorLockedModal, setShowOperatorLockedModal] = useState(false);
   const [lockedOperator, setLockedOperator] = useState<Operator | null>(null);
-  const { activeTabsCount, hasOtherTabs } = useTabMonitor(logic.selectedOperator?.id || null);
-
-  // Função para verificar abas abertas de forma assíncrona
-  const checkForOtherTabs = async (operatorId: string): Promise<boolean> => {
-    return new Promise((resolve) => {
-      const channelName = `operator-tabs-${operatorId}`;
-      const channel = new BroadcastChannel(channelName);
-      const myTabId = crypto.randomUUID();
-      const detectedTabs = new Set<string>();
-      
-      // Escutar respostas
-      channel.onmessage = (event) => {
-        const { type, tabId } = event.data;
-        if ((type === 'pong' || type === 'heartbeat') && tabId !== myTabId) {
-          detectedTabs.add(tabId);
-        }
-      };
-      
-      // Enviar ping
-      channel.postMessage({
-        type: 'ping',
-        tabId: myTabId,
-        timestamp: Date.now()
-      });
-      
-      // Aguardar 800ms por respostas
-      setTimeout(() => {
-        channel.close();
-        const hasOthers = detectedTabs.size >= 2;
-        console.log('🔍 [CHECK] Abas detectadas:', detectedTabs.size, '| Bloqueando?', hasOthers);
-        resolve(hasOthers);
-      }, 800);
-    });
-  };
+  const { activeTabsCount } = useTabMonitor(logic.selectedOperator?.id || null);
 
   // Função para buscar dados do backend
   const fetchData = async () => {
-    setIsLoadingData(true);
     try {
       const [operatorsData, machinesData, projectsData, stationData] = await Promise.all([
         api.operators.getActive(stationId),
@@ -119,8 +84,6 @@ export function StationLayout({
       console.log('✅ Dados atualizados:', { operatorsData, machinesData, projectsData, stationData });
     } catch (error) {
       console.error('❌ Erro ao buscar dados:', error);
-    } finally {
-      setIsLoadingData(false);
     }
   };
 

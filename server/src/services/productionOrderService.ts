@@ -279,6 +279,7 @@ export async function getOrdersByProject(projectId: string, stationId?: string):
     .from('production_orders')
     .select('*')
     .eq('project_id', projectId)
+    .is('deleted_at', null)
     .order('created_at', { ascending: true });
 
   if (error) {
@@ -333,6 +334,7 @@ export async function getAllOrders(): Promise<APIProductionOrder[]> {
         customer_name
       )
     `)
+    .is('deleted_at', null)
     .order('created_at', { ascending: false });
 
   if (error) {
@@ -364,4 +366,26 @@ export async function updateOrderStatus(id: string, status: string): Promise<API
   }
 
   return transformOrder(data);
+}
+
+/**
+ * Exclui logicamente uma OP e remove seus agendamentos
+ */
+export async function softDeleteOrder(id: string): Promise<void> {
+  // 1. Remover agendamentos para liberar espaço
+  await advancedSchedulingService.deleteSchedule(id);
+
+  // 2. Realizar Soft Delete
+  const { error } = await supabase
+    .from('production_orders')
+    .update({ 
+      deleted_at: new Date().toISOString(),
+      status: 'cancelled', // Opcional: marcar como cancelado visualmente
+      updated_at: new Date().toISOString()
+    })
+    .eq('id', id);
+
+  if (error) {
+    throw new Error(`Erro ao excluir OP: ${error.message}`);
+  }
 }
