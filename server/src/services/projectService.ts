@@ -39,6 +39,7 @@ function transformProjectToCamelCase(project: any): APIProject {
     deliveryDate: project.delivery_date ? new Date(project.delivery_date) : undefined,
     quantityPieces: project.quantity_pieces,
     priority: project.priority,
+    autoclaveCycleType: project.autoclave_cycle_type,
     status: project.status,
     windingSpecs: project.winding_specs,
     documents: project.documents,

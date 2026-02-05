@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Users, Cpu, Package, FileText, Pause, Play, X, Barcode, ScanLine, AlertTriangle } from 'lucide-react';
+import { ArrowLeft, Users, Cpu, Package, FileText, Pause, Play, X, Barcode, ScanLine, AlertTriangle, Search } from 'lucide-react';
 import { useStationLogic } from '../../hooks/useStationLogic';
 import { STATIONS } from '../../data/stations';
 import { DocumentViewer } from '../DocumentViewer';
@@ -51,6 +51,33 @@ export function StationLayout({
   const [scannerError, setScannerError] = useState<string | null>(null);
   const scannerInputRef = useRef<HTMLInputElement>(null);
 
+  // Search state
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+
+  // Helper de Data
+  const getProjectDateStatus = (date?: Date | string) => {
+    if (!date) return 'undefined';
+    
+    const today = new Date();
+    today.setHours(0,0,0,0);
+    
+    const target = new Date(date);
+    target.setHours(0,0,0,0);
+    
+    if (target.getTime() < today.getTime()) return 'delayed';
+    if (target.getTime() === today.getTime()) return 'today';
+    return 'future';
+  };
+
+  const DATE_FILTERS = [
+    { id: 'all', label: 'Todos', color: 'bg-gray-600', dot: null },
+    { id: 'delayed', label: 'Atrasado', color: 'bg-[#1a1a1a] border-red-500 text-red-500', dot: 'bg-red-500' },
+    { id: 'today', label: 'Hoje', color: 'bg-[#1a1a1a] border-green-500 text-green-500', dot: 'bg-green-500' },
+    { id: 'future', label: 'Futuros', color: 'bg-[#1a1a1a] border-blue-500 text-blue-500', dot: 'bg-blue-500' },
+    { id: 'undefined', label: 'A definir', color: 'bg-[#1a1a1a] border-white text-white', dot: 'bg-white' },
+  ];
+
   // Estados para dados do backend
   const [operators, setOperators] = useState<Operator[]>([]);
   const [machines, setMachines] = useState<Machine[]>([]);
@@ -73,7 +100,7 @@ export function StationLayout({
       const [operatorsData, machinesData, projectsData, stationData] = await Promise.all([
         api.operators.getActive(stationId),
         api.machines.getAvailable(stationId), // ✅ Buscar máquinas da estação (backend faz o filtro)
-        api.projects.getActive(),
+        api.projects.getAll(), // ✅ Buscar TODOS os projetos para permitir filtro local
         api.stations.getById(stationId)
       ]);
       
@@ -141,7 +168,24 @@ export function StationLayout({
 
   // Filter Data
   const availableMachines = machines.filter((m: Machine) => m.status === 'available' || m.status === 'in-use');
-  const projectsToDisplay = projects || backendProjects.filter((p: Project) => p.status === 'in-progress');
+  const projectsToDisplay = (projects || backendProjects).filter((p: Project) => {
+    // Date Status Check
+    if (statusFilter !== 'all') {
+        const dateStatus = getProjectDateStatus(p.deliveryDate);
+        if (dateStatus !== statusFilter) return false;
+    }
+    
+    // Search filter
+    if (searchTerm.trim()) {
+        const term = searchTerm.toLowerCase();
+        const piItem = `${p.piNumber}-${p.item}`.toLowerCase();
+        return piItem.includes(term) || 
+               p.customerName.toLowerCase().includes(term) || 
+               p.model.toLowerCase().includes(term);
+    }
+    
+    return true;
+  });
 
   // Documents
   // Priorizar documentos do banco de dados (currentStation), fallback para mock (STATIONS)
@@ -513,6 +557,34 @@ export function StationLayout({
                     Selecionar Projeto
                   </h2>
 
+                  {/* Barra de Busca e Filtros */}
+                  <div className="flex flex-col md:flex-row gap-4 mb-6">
+                    <div className="relative flex-1">
+                        <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
+                            <Search className="h-5 w-5 text-[#a0a0a0]" />
+                        </div>
+                        <input 
+                            type="text" 
+                            value={searchTerm} 
+                            onChange={e => setSearchTerm(e.target.value)} 
+                            placeholder="Buscar por PI-Item (ex: 12345-01), Cliente ou Modelo..." 
+                            className="w-full bg-[#1a1a1a] border-2 border-[#3a3a3a] rounded-xl py-3 pl-10 pr-4 text-white placeholder-gray-600 focus:outline-none focus:border-[#00ff88] focus:ring-1 focus:ring-[#00ff88] transition-all font-mono"
+                        />
+                    </div>
+                    
+                    <select
+                        value={statusFilter}
+                        onChange={(e) => setStatusFilter(e.target.value)}
+                        className="bg-[#1a1a1a] border-2 border-[#3a3a3a] rounded-xl px-4 py-3 text-white focus:outline-none focus:border-[#00ff88] focus:ring-1 focus:ring-[#00ff88] transition-all appearance-none cursor-pointer min-w-[180px]"
+                    >
+                        {DATE_FILTERS.map(filter => (
+                            <option key={filter.id} value={filter.id}>
+                                {filter.label}
+                            </option>
+                        ))}
+                    </select>
+                  </div>
+
                   <div className="grid grid-cols-1 gap-4">
                     {projectsToDisplay.length > 0 ? (
                       projectsToDisplay.map((project: Project) => (
@@ -533,9 +605,29 @@ export function StationLayout({
                           </div>
                           <div className="relative z-10 flex justify-between items-center">
                             <div>
-                              <div className="flex items-baseline gap-3 mb-1">
+                              <div className="flex items-baseline gap-3 mb-1 flex-wrap">
                                  <span className="text-3xl font-bold font-mono text-[#00ff88]">{project.piNumber}-{project.item}</span>
                                  <span className="text-xl text-white font-bold">{project.customerName}</span>
+                                 
+                                 {/* Date Status Tag */}
+                                 {(() => {
+                                     const status = getProjectDateStatus(project.deliveryDate);
+                                     const config = {
+                                        delayed: { color: 'bg-red-500', text: 'text-red-500', label: 'Atrasado' },
+                                        today: { color: 'bg-green-500', text: 'text-green-500', label: 'Hoje' },
+                                        future: { color: 'bg-blue-500', text: 'text-blue-500', label: 'Futuro' },
+                                        undefined: { color: 'bg-white', text: 'text-white', label: 'A definir' }
+                                     }[status];
+                                     
+                                     return (
+                                        <div className={`flex items-center gap-2 ml-3 px-2 py-1 rounded border border-[#333] bg-[#1a1a1a]/80 self-center`}>
+                                            <div className={`w-2 h-2 rounded-full ${config.color} shadow-[0_0_5px_currentColor]`} />
+                                            <span className={`text-[10px] font-bold uppercase tracking-wider ${config.text}`}>
+                                                {config.label}
+                                            </span>
+                                        </div>
+                                     );
+                                 })()}
                               </div>
                               <div className="text-[#a0a0a0] text-lg">{project.model}</div>
                               <div className="flex gap-4 mt-3 text-sm">

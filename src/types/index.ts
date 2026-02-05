@@ -228,6 +228,7 @@ export interface Project {
   quantity?: number;
   quantityPieces?: number;
   priority?: string;
+  autoclaveCycleType?: string;
   stationTimes?: StationTime[];
   documents?: ProductionDocument[];
   windingSpecs?: WindingSpecs;

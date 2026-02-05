@@ -254,7 +254,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         codigoCapacitor: project.model,
         quantidadeProgramada: project.quantityPieces?.toString() || (project.totalCoils / (project.specifications?.coilsPerCapacitor || 1)).toString(),
         prazoProgramado: project.targetDate ? project.targetDate.toString().split('T')[0] : '',
-        autoclaveCycleType: (project as any).autoclaveCycleType || '', // CP 4.1
+        autoclaveCycleType: project.autoclaveCycleType || '', // CP 4.1
         // Specs
         ...mapSpecsToFormData(project.windingSpecs)
     }));
