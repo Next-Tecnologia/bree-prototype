@@ -247,10 +247,20 @@ export function WeldingStation({
         setProcessedCount(total);
         setSessionProcessedCount(prev => prev + 1); // Incremento local para resposta rápida do ritmo
         
-        // Agora inicia a próxima bobina automaticamente
-        setCurrentItem(scannedCode);
+        // ✅ CORREÇÃO: Se escaneou o MESMO item, apenas finaliza (não reinicia)
+        if (scannedCode === currentItem) {
+            console.log('✅ Finalizando item atual (Scan repetido)');
+            setIsWelding(false);
+            setCurrentItem(null);
+            logic.stopTimer();
+        } else {
+            // Se escaneou OUTRO item, inicia automaticamente
+            console.log('✅ Finalizando atual e iniciando novo item:', scannedCode);
+            setCurrentItem(scannedCode);
+            logic.resetTimer();
+        }
+
         setVerificationStatus('valid');
-        logic.resetTimer();
         setItemInput('');
         setTimeout(() => setVerificationStatus('idle'), 2000);
         

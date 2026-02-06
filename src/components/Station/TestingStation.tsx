@@ -1,10 +1,9 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { CheckCircle, XCircle, ScanLine, AlertTriangle } from 'lucide-react';
+import { CheckCircle, XCircle, ScanLine, AlertTriangle, Battery } from 'lucide-react';
 import { useStationLogic } from '../../hooks/useStationLogic';
 import { StationLayout } from '../Layout/StationLayout';
 import { TimerDisplay } from '../TimerDisplay';
 import { RhythmMonitor } from '../RhythmMonitor';
-import { ProjectMonitor } from '../ProjectMonitor';
 import { api } from '../../services/api';
 import { Project } from '../../types';
 
@@ -23,11 +22,16 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
   
   // Local State
   const [testStatus, setTestStatus] = useState<TestStatus>('idle');
+  const [isScanning, setIsScanning] = useState(false); // ✅ Bloqueio durante processamento
   const [itemInput, setItemInput] = useState('');
   const [currentItem, setCurrentItem] = useState<string | null>(null);
   const [verificationStatus, setVerificationStatus] = useState<'idle' | 'valid' | 'invalid'>('idle');
   const [errorMessage, setErrorMessage] = useState('');
   
+  // ✅ New State for Metrics (Duration Tracking)
+  const [testDurations, setTestDurations] = useState<number[]>([]);
+  const testStartTimeRef = useRef<number | null>(null);
+
   // Metrics State
   const [approvedCount, setApprovedCount] = useState(0);
   const [rejectedCount, setRejectedCount] = useState(0);
@@ -81,10 +85,13 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
 
   const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (logic.isPaused || testStatus === 'testing') return;
+    // ✅ Bloqueio robusto: Pausado, Testando ou Processando Scan anterior
+    if (logic.isPaused || testStatus === 'testing' || isScanning) return;
 
     const scannedCode = itemInput.trim();
     if (!scannedCode) return;
+
+    setIsScanning(true); // 🔒 Bloqueia imediatamente
 
     try {
       // 1. Parse Project ID from Code (Format: 12345-01/005)
@@ -153,6 +160,7 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
       setCurrentItem(scannedCode);
       setVerificationStatus('valid');
       setTestStatus('testing');
+      testStartTimeRef.current = Date.now(); // ✅ Start Timer para métrica de capacidade
       setItemInput('');
       
       setTimeout(() => setVerificationStatus('idle'), 2000);
@@ -168,6 +176,8 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
         setItemInput('');
         inputRef.current?.focus();
       }, 3000);
+    } finally {
+      setIsScanning(false); // 🔓 Libera para erros ou após transição de estado
     }
   };
 
@@ -177,6 +187,13 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
     try {
       await logic.logProduction(currentItem, 1, 'OK');
       
+      // ✅ Registrar duração do teste
+      if (testStartTimeRef.current) {
+        const duration = (Date.now() - testStartTimeRef.current) / 1000;
+        setTestDurations(prev => [...prev, duration]);
+        testStartTimeRef.current = null;
+      }
+
       setTestStatus('approved');
       logic.stopTimer();
       
@@ -200,6 +217,13 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
       try {
         await logic.logProduction(currentItem, 1, 'NOK', rejectReason);
         
+        // ✅ Registrar duração do teste
+        if (testStartTimeRef.current) {
+          const duration = (Date.now() - testStartTimeRef.current) / 1000;
+          setTestDurations(prev => [...prev, duration]);
+          testStartTimeRef.current = null;
+        }
+
         setTestStatus('rejected');
         setShowRejectDialog(false);
         setRejectReason('');
@@ -219,24 +243,52 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
 
   // Calculations
   const totalTested = approvedCount + rejectedCount;
-  const elapsedHours = logic.getElapsedSeconds() / 3600;
-  const currentRate = totalTested > 0 && elapsedHours > 0 ? totalTested / elapsedHours : 0;
-  const targetRate = 12; 
-  const approvalRate = totalTested > 0 ? Math.round((approvedCount / totalTested) * 100) : 0;
+  
+  // ✅ Approval Rate: Default 100% (Modificado conforme solicitação)
+  const approvalRate = totalTested > 0 ? Math.round((approvedCount / totalTested) * 100) : 100;
+
+  // ✅ Potential Rate Calculation (Capacidade Estimada)
+  // Média de duração dos testes nesta sessão
+  const avgDuration = testDurations.length > 0 
+      ? testDurations.reduce((a, b) => a + b, 0) / testDurations.length 
+      : 0;
+  
+  // Se avgDuration > 0, calcula Capacidade Hora (3600 / avgDuration)
+  const potentialHourlyRate = avgDuration > 0 ? 3600 / avgDuration : 0;
 
   const Metrics = (
     <>
       <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
-         <RhythmMonitor currentRate={currentRate} targetRate={targetRate} />
+         {/* ✅ Rhythm based on potential capacity */}
+         <RhythmMonitor 
+            currentRate={potentialHourlyRate} 
+            targetRate={0} // Target 0 para evitar cálculo de porcentagem/warning
+            label="Capacidade Estimada (Un/h)" 
+         />
       </div>
       
-      <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
-         <ProjectMonitor 
-            label={`Testados (${unitLabel})`}
-            type="coils"
-            completed={totalTested} 
-            total={logic.selectedProject?.totalCoils || 0} 
-         />
+      {/* ✅ Tested Today Card (Custom - Sem meta de projeto) */}
+      <div className="bg-[#1a1a1a] p-4 rounded-lg h-full flex flex-col justify-between border border-[#3a3a3a] shadow-lg">
+          <div className="text-[#a0a0a0] text-xs mb-2 uppercase tracking-wide">
+            Testados Hoje ({unitLabel})
+          </div>
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex items-center gap-2">
+                 <Battery className="w-4 h-4 text-[#ffd700]" />
+              <span className="text-white font-bold text-lg font-mono">
+                {totalTested}
+              </span>
+            </div>
+            {/* Opcional: Mostrar Total do Projeto apenas como referência informativa se disponível */}
+            {logic.selectedProject && (
+               <div className="text-[#555] text-xs">
+                  Proj: {logic.selectedProject.totalCoils}
+               </div>
+            )}
+          </div>
+          <div className="bg-[#2a2a2a] rounded-full h-2 overflow-hidden mb-2">
+            <div className="h-full bg-[#ffd700]" style={{ width: '100%' }} />
+          </div>
       </div>
 
       <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
@@ -378,17 +430,17 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
                      type="text" 
                      value={itemInput} 
                      onChange={e => setItemInput(e.target.value)} 
-                     placeholder={logic.isPaused ? "Pausado" : testStatus === 'testing' ? "Teste em andamento..." : `Escanear ${inputLabel}...`}
-                     disabled={logic.isPaused || testStatus === 'testing'}
+                     placeholder={logic.isPaused ? "Pausado" : (testStatus === 'testing' || isScanning) ? "Aguarde..." : `Escanear ${inputLabel}...`}
+                     disabled={logic.isPaused || testStatus === 'testing' || isScanning}
                      className={`w-full bg-[#1a1a1a] border-2 rounded-xl py-3 pl-10 pr-4 text-white placeholder-gray-600 focus:outline-none focus:ring-1 transition-all font-mono ${
-                     logic.isPaused || testStatus === 'testing'
+                     logic.isPaused || testStatus === 'testing' || isScanning
                         ? 'border-[#333] cursor-not-allowed text-[#555]' 
                         : 'border-[#333] group-hover:border-[#444] focus:border-[#00ff88] focus:ring-[#00ff88]'
                      }`}
                      autoFocus
                   />
                   <div className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-xs text-[#555]">
-                      {logic.isPaused ? '[Pausado]' : testStatus === 'testing' ? '[Testando]' : '[Scanner Ativo]'}
+                      {logic.isPaused ? '[Pausado]' : (testStatus === 'testing' || isScanning) ? '[Bloqueado]' : '[Scanner Ativo]'}
                   </div>
                </form>
             </div>
