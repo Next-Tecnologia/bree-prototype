@@ -375,6 +375,7 @@ export const api = {
       status?: 'OK' | 'NOK' | 'REWORK';
       itemCode?: string;
       notes?: string;
+      testData?: Record<string, any>;
     }) => 
       fetchAPI(`${API_URL}/api/production/log`, {
         method: 'POST',

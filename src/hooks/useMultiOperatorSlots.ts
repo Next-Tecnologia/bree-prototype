@@ -28,6 +28,7 @@ interface UseMultiOperatorSlotsReturn {
   activeSlotId: string | null;
   handleScan: (code: string) => Promise<void>;
   resetSlot: (slotId: string) => void;
+  logoutSlot: (slotId: string) => void;
   pauseSlot: (slotId: string) => void;
   resumeSlot: (slotId: string) => void;
   isProcessing: boolean;
@@ -52,7 +53,7 @@ export function useMultiOperatorSlots({
   
   // Refs para controle
   const audioRefs = useRef<Record<string, HTMLAudioElement>>({});
-  const inactivityTimers = useRef<Record<string, NodeJS.Timeout>>({});
+  const inactivityTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
   // Inicializar slots
   useEffect(() => {
@@ -62,6 +63,7 @@ export function useMultiOperatorSlots({
       operator: null,
       sessionId: null,
       currentItem: null,
+      projectId: null,
       startTime: null,
       accumulatedTime: 0,
       error: null,
@@ -218,7 +220,7 @@ export function useMultiOperatorSlots({
     ));
   }, []);
 
-  // Resetar slot
+  // Resetar slot (Logout forçado ou timeout)
   const resetSlot = useCallback((slotId: string) => {
     // Cancelar timer de inatividade
     if (inactivityTimers.current[slotId]) {
@@ -231,12 +233,18 @@ export function useMultiOperatorSlots({
       operator: null,
       sessionId: null,
       currentItem: null,
+      projectId: null,
       startTime: null,
       accumulatedTime: 0,
       error: null,
       lastScanTime: null
     });
   }, [updateSlot]);
+
+  // Logout explícito
+  const logoutSlot = useCallback((slotId: string) => {
+    resetSlot(slotId);
+  }, [resetSlot]);
 
   // Configurar timeout de inatividade
   const setupInactivityTimeout = useCallback((slotId: string) => {
@@ -285,17 +293,30 @@ export function useMultiOperatorSlots({
     const normalizedScannedBadge = normalizeBadgeCode(code);
     
     // Verificar se operador já está ativo em algum slot
-    const alreadyActive = slots.find(s => {
+    const activeSlot = slots.find(s => {
       if (!s.operator || s.state === 'idle') return false;
       const normalizedOperatorBadge = normalizeBadgeCode(s.operator.badge);
       return normalizedOperatorBadge === normalizedScannedBadge;
     });
     
-    if (alreadyActive) {
-      showError(alreadyActive.id, 'badge-already-active');
+    // SE JÁ ESTÁ ATIVO
+    if (activeSlot) {
+      // Se estava apenas Logado (Assigned), ativar para Ready
+      if (activeSlot.state === 'assigned') {
+        updateSlot(activeSlot.id, {
+          state: 'ready-for-item',
+          lastScanTime: new Date()
+        });
+        playSound('operatorScanSuccess');
+        return true;
+      }
+      
+      // Se já estava Ready ou trabalhando, apenas avisa que já está lá
+      showError(activeSlot.id, 'badge-already-active');
       return false;
     }
 
+    // SE NÃO ESTÁ ATIVO (LOGIN)
     // Buscar slot idle
     const idleSlot = slots.find(s => s.state === 'idle');
     if (!idleSlot) {
@@ -322,9 +343,9 @@ export function useMultiOperatorSlots({
         return false;
       }
 
-      // Atualizar slot para ready (sessão será iniciada quando escanear o núcleo)
+      // LOGIN: Vai para 'assigned' (aguardando segundo scan para ativar)
       updateSlot(idleSlot.id, {
-        state: 'ready-for-item',
+        state: 'assigned',
         operator,
         lastScanTime: new Date()
       });
@@ -421,6 +442,7 @@ export function useMultiOperatorSlots({
         state: 'welding',
         sessionId: session.sessionId || session.id,
         currentItem: itemCode,
+        projectId: projectId, // Salvar projectId para documentos
         startTime: new Date(),
         lastScanTime: new Date()
       });
@@ -466,8 +488,20 @@ export function useMultiOperatorSlots({
 
       playSound('finishSuccess');
 
-      // Resetar slot para idle (aguardar próximo operador)
-      setTimeout(() => resetSlot(slotId), 1000);
+      // Voltar para estado 'assigned' (Logado, mas precisa confirmar identidade para próxima peça)
+      setTimeout(() => {
+        updateSlot(slotId, {
+          state: 'assigned',
+          sessionId: null,
+          currentItem: null,
+          projectId: null,
+          startTime: null,
+          accumulatedTime: 0,
+          error: null,
+          lastScanTime: new Date()
+        });
+        setupInactivityTimeout(slotId);
+      }, 1000);
       
       return true;
 
@@ -512,6 +546,7 @@ export function useMultiOperatorSlots({
     activeSlotId,
     handleScan,
     resetSlot,
+    logoutSlot,
     pauseSlot,
     resumeSlot,
     isProcessing

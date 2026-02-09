@@ -158,7 +158,7 @@ export function BobinagemStationV2() {
       setProcessedCodes(prev => new Set(prev).add(finalItemCode)); // Adiciona ao cache local
       
       // Ativar cooldown
-      setCooldownSeconds(10);
+      setCooldownSeconds(5);
       logic.resetTimer();
     } catch (error: any) {
       const errorMessage = error?.message || 'Erro desconhecido ao registrar produção';

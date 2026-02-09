@@ -66,6 +66,7 @@ const PRODUCTION_FLOW: Record<string, string | ((project: ProjectData) => string
   'maquina-impregnacao': 'estufa',
   'estufa': 'laboratorio',
   'laboratorio': 'pintura',
+  'uti': 'laboratorio',
   'pintura': 'embalagem',
   'embalagem': 'completed', // Estação final
 };
@@ -163,14 +164,35 @@ export async function moveToNextStation(
     // Determinar próxima estação
     const nextStation = getNextStation(currentStation, projectData);
     
-    console.log('→ Próxima estação:', nextStation);
+    return await moveToStation(workItemId, currentStation, nextStation);
+    
+  } catch (error) {
+    console.error('❌ Erro ao mover item:', error);
+    return null;
+  }
+}
+
+/**
+ * Move um work_item para uma estação específica (bypass de fluxo)
+ * 
+ * @param workItemId - ID do work_item
+ * @param currentStation - Estação atual
+ * @param targetStation - Estação de destino
+ */
+export async function moveToStation(
+  workItemId: string,
+  currentStation: string,
+  targetStation: string
+): Promise<string | null> {
+  try {
+    console.log(`📦 Movendo item de ${currentStation} para ${targetStation}`);
     
     // Atualizar work_item
     const { error: updateError } = await supabase
       .from('work_items')
       .update({
-        current_station_id: nextStation === 'completed' ? null : nextStation,
-        status: nextStation === 'completed' ? 'completed' : 'in-progress'
+        current_station_id: targetStation === 'completed' ? null : targetStation,
+        status: targetStation === 'completed' ? 'completed' : 'in-progress'
       })
       .eq('id', workItemId);
     
@@ -180,13 +202,12 @@ export async function moveToNextStation(
     }
     
     // Atualizar contadores de fila das estações
-    await updateQueueCounts(currentStation, nextStation);
+    await updateQueueCounts(currentStation, targetStation);
     
-    console.log('✅ Item movido com sucesso para:', nextStation);
-    return nextStation;
-    
+    console.log(`✅ Item movido com sucesso para: ${targetStation}`);
+    return targetStation;
   } catch (error) {
-    console.error('❌ Erro ao mover item:', error);
+    console.error('❌ Erro ao mover item para estação específica:', error);
     return null;
   }
 }
@@ -507,4 +528,5 @@ export default {
   getStationQueue,
   validateItemForProcessing,
   getWorkItemProject,
+  moveToStation,
 };

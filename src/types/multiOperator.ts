@@ -6,6 +6,7 @@ import { Operator } from './index';
 export type SlotState = 
   | 'idle'                    // Aguardando badge do operador
   | 'scanning-operator'       // Badge escaneado, validando operador
+  | 'assigned'               // Operador logado, aguardando ativação
   | 'ready-for-item'         // Operador validado, aguardando núcleo
   | 'scanning-item'          // Núcleo escaneado, validando item
   | 'welding'                // Em processo de solda
@@ -21,6 +22,7 @@ export interface OperatorSlotData {
   operator: Operator | null;      // Operador ativo no slot
   sessionId: string | null;       // ID da sessão de produção
   currentItem: string | null;     // Código do núcleo em processo
+  projectId: string | null;       // ID do projeto atual
   startTime: Date | null;         // Timestamp do início da solda
   accumulatedTime: number;        // Tempo acumulado em segundos
   error: string | null;           // Mensagem de erro (se houver)

@@ -12,6 +12,7 @@ import { MultiOperatorSoldaComponentesStation } from './pages/MultiOperatorSolda
 import { MontagemCaixaStationV2 } from './pages/MontagemCaixaStation';
 import { TesteSecoStationV2 } from './pages/TesteSecoStation';
 import { SoldaTampaStation } from './pages/SoldaTampaStation';
+import { MultiOperatorSoldaTampaStation } from './pages/MultiOperatorSoldaTampaStation';
 import { MaquinaImpregnacaoStationV2 } from './pages/MaquinaImpregnacaoStation';
 import { AutoclaveStationV2 } from './pages/AutoclaveStation';
 import { GenericTimerStation } from './pages/GenericTimerStation';
@@ -19,6 +20,7 @@ import { EstufaStationV2 } from './pages/EstufaStation';
 import { LaboratorioStationV2 } from './pages/LaboratorioStation';
 import { PinturaStation } from './pages/PinturaStation';
 import { EmbalagemStation } from './pages/EmbalagemStation';
+import { UTIStationPage } from './pages/UTIStation';
 import { ProductionPlanning } from './pages/ProductionPlanning';
 import { ProjectRegistration } from './pages/ProjectRegistration';
 import { ProjectList } from './pages/ProjectList';
@@ -65,7 +67,8 @@ export function App() {
       'estufa': '/estufa',
       'laboratorio': '/laboratorio',
       'pintura': '/pintura',
-      'embalagem': '/embalagem'
+      'embalagem': '/embalagem',
+      'uti': '/uti'
     };
 
     const route = routeMap[stationId];
@@ -97,13 +100,15 @@ export function App() {
         <Route path="/solda-componentes-single" element={<StationWrapper Component={SoldaComponentesStation} />} />
         <Route path="/montagem-caixa" element={<StationWrapper Component={MontagemCaixaStationV2} />} />
         <Route path="/teste-seco" element={<StationWrapper Component={TesteSecoStationV2} />} />
-        <Route path="/solda-tampa" element={<StationWrapper Component={SoldaTampaStation} />} />
+        <Route path="/solda-tampa" element={<MultiOperatorSoldaTampaStation />} />
+        <Route path="/solda-tampa-single" element={<StationWrapper Component={SoldaTampaStation} />} />
         <Route path="/maquina-impregnacao" element={<StationWrapper Component={MaquinaImpregnacaoStationV2} />} />
         <Route path="/autoclave" element={<StationWrapper Component={AutoclaveStationV2} />} />
         <Route path="/estufa" element={<StationWrapper Component={EstufaStationV2} />} />
         <Route path="/laboratorio" element={<StationWrapper Component={LaboratorioStationV2} />} />
         <Route path="/pintura" element={<StationWrapper Component={PinturaStation} />} />
         <Route path="/embalagem" element={<StationWrapper Component={EmbalagemStation} />} />
+        <Route path="/uti" element={<StationWrapper Component={UTIStationPage} />} />
 
         {/* Generic Stations */}
         <Route path="/station/:id" element={<GenericStationWrapper />} />

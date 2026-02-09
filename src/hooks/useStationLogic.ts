@@ -329,7 +329,13 @@ export function useStationLogic() {
   };
 
   // Método para registrar produção (usado pelas estações)
-  const logProduction = async (itemCode?: string, quantity: number = 1, status: 'OK' | 'NOK' | 'REWORK' = 'OK', notes: string = '') => {
+  const logProduction = async (
+    itemCode?: string, 
+    quantity: number = 1, 
+    status: 'OK' | 'NOK' | 'REWORK' = 'OK', 
+    notes: string = '',
+    testData?: Record<string, any>
+  ) => {
     // ✅ VALIDAÇÃO DETALHADA: Verificar todos os dados necessários
     if (!sessionId) {
       console.error('❌ ERRO: sessionId não definido', {
@@ -367,6 +373,7 @@ export function useStationLogic() {
       status,
       itemCode,
       notes,
+      testData, // ✅ Incluir dados do teste
     };
     
     console.log('🔄 Registrando produção...', productionData);

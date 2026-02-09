@@ -1,18 +1,20 @@
 import { useEffect, useState } from 'react';
-import { User, Package, Clock, CheckCircle, AlertTriangle, Zap } from 'lucide-react';
+import { User, Package, Clock, CheckCircle, AlertTriangle, Zap, LogOut, FileText } from 'lucide-react';
 import { OperatorSlotData } from '../../types/multiOperator';
 
 interface OperatorSlotProps {
   slotData: OperatorSlotData;
   isActive: boolean;
   slotNumber: number;
+  onLogout: (slotId: string) => void;
+  onOpenDocs: (slotId: string) => void;
 }
 
 /**
  * Componente de Slot Individual do Operador
  * Mostra o estado atual e guia o operador através do processo
  */
-export function OperatorSlot({ slotData, isActive, slotNumber }: OperatorSlotProps) {
+export function OperatorSlot({ slotData, isActive, slotNumber, onLogout, onOpenDocs }: OperatorSlotProps) {
   const [elapsedTime, setElapsedTime] = useState(0);
 
   // Atualizar timer a cada segundo quando em welding
@@ -68,6 +70,20 @@ export function OperatorSlot({ slotData, isActive, slotNumber }: OperatorSlotPro
           instruction: 'Aguarde',
           instructionColor: 'text-yellow-400',
           pulse: 'animate-pulse'
+        };
+
+      case 'assigned':
+        return {
+          border: 'border-blue-500',
+          bg: 'bg-blue-500/5',
+          glow: 'shadow-[0_0_15px_rgba(59,130,246,0.2)]',
+          icon: User,
+          iconColor: 'text-blue-500',
+          title: 'IDENTIFICADO',
+          titleColor: 'text-blue-500',
+          instruction: 'Escaneie crachá p/ ativar',
+          instructionColor: 'text-blue-400',
+          pulse: ''
         };
       
       case 'ready-for-item':
@@ -167,7 +183,19 @@ export function OperatorSlot({ slotData, isActive, slotNumber }: OperatorSlotPro
       `}
     >
       {/* Badge do Slot */}
-      <div className="absolute top-4 right-4">
+      <div className="absolute top-4 right-4 flex items-center gap-2">
+        {slotData.operator && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              onLogout(slotData.id);
+            }}
+            className="p-1.5 rounded-lg bg-red-500/10 border border-red-500/30 text-red-500 hover:bg-red-500 hover:text-white transition-all"
+            title="Sair do posto"
+          >
+            <LogOut className="w-4 h-4" />
+          </button>
+        )}
         <div className={`
           px-3 py-1 rounded-full text-xs font-bold border-2
           ${isActive ? 'bg-blue-500 text-white border-blue-400' : 'bg-gray-800 text-gray-400 border-gray-700'}
@@ -193,14 +221,31 @@ export function OperatorSlot({ slotData, isActive, slotNumber }: OperatorSlotPro
 
       {/* Informações do Operador */}
       {slotData.operator && (
-        <div className="mb-4 p-3 bg-gray-800/50 rounded-lg border border-gray-700">
-          <div className="flex items-center gap-2 text-sm">
-            <User className="w-4 h-4 text-gray-400" />
-            <div>
-              <div className="text-white font-semibold">{slotData.operator.name}</div>
-              <div className="text-gray-400 text-xs">{slotData.operator.badge}</div>
+        <div className="mb-4 flex items-center gap-2">
+          <div className="flex-1 p-3 bg-gray-800/50 rounded-lg border border-gray-700">
+            <div className="flex items-center gap-2 text-sm">
+              <User className="w-4 h-4 text-gray-400" />
+              <div>
+                <div className="text-white font-semibold">{slotData.operator.name}</div>
+                <div className="text-gray-400 text-xs">{slotData.operator.badge}</div>
+              </div>
             </div>
           </div>
+          
+          {/* Botão de Documentos (Apenas quando soldando) */}
+          {slotData.state === 'welding' && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onOpenDocs(slotData.id);
+              }}
+              className="p-3 h-full rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-400 hover:bg-blue-500 hover:text-white transition-all flex flex-col items-center justify-center gap-1 min-w-[80px]"
+              title="Ver Documentos"
+            >
+              <FileText className="w-5 h-5" />
+              <span className="text-[10px] font-bold">DOCS</span>
+            </button>
+          )}
         </div>
       )}
 
@@ -212,6 +257,15 @@ export function OperatorSlot({ slotData, isActive, slotNumber }: OperatorSlotPro
             <User className="w-24 h-24 mx-auto mb-4 text-gray-600" />
             <div className="text-gray-500 text-lg">Aguardando operador</div>
             <div className="text-gray-600 text-sm mt-2">Escaneie seu badge para começar</div>
+          </div>
+        )}
+
+        {/* Estado Assigned (Logado mas inativo) */}
+        {slotData.state === 'assigned' && (
+          <div className="text-center animate-pulse">
+            <User className="w-24 h-24 mx-auto mb-4 text-blue-500" />
+            <div className="text-blue-400 text-xl font-bold">OPERADOR IDENTIFICADO</div>
+            <div className="text-blue-500/70 text-sm mt-2">Escaneie o badge novamente para ativar o posto</div>
           </div>
         )}
 

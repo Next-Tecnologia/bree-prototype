@@ -256,7 +256,10 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
         .single();
       
       if (globalLog) {
-        if (globalLog.session_id === data.sessionId) {
+        // ✅ EXCEÇÃO: UTI/Retrabalho permite múltiplos apontamentos (ciclos de reparo)
+        if (data.stationId === 'uti') {
+          console.log(`ℹ️ Item ${data.itemCode} reentrando na UTI (Ciclo de Retrabalho)`);
+        } else if (globalLog.session_id === data.sessionId) {
           throw new Error(`❌ Código duplicado! Este item já foi apontado nesta sessão.`);
         } else {
           throw new Error(`❌ Bloqueio de Segurança: Esta bobina já foi produzida anteriormente nesta estação.`);
@@ -375,10 +378,11 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
         result: data.status === 'OK' ? 'approved' : 'rejected',
         failureType: data.status === 'NOK' ? (data.notes || 'Não especificado') : undefined,
         severity: data.status === 'NOK' ? 'medium' : undefined,
-        actionTaken: data.status === 'NOK' ? 'rework' : undefined,
-        canRecover: data.status === 'NOK' ? true : undefined,
-        notes: data.notes
-      });
+      actionTaken: data.status === 'NOK' ? 'rework' : undefined,
+      canRecover: data.status === 'NOK' ? true : undefined,
+      notes: data.notes,
+      testData: data.testData
+    });
       
       console.log(`✅ Registro de qualidade criado: ${data.status === 'OK' ? 'APROVADO' : 'REPROVADO'}`);
     } catch (qualityError: any) {
@@ -387,6 +391,19 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
     }
   }
   
+  // ✅ FLUXO DE RETRABALHO (UTI): Se Laboratório reprovar, mover para UTI
+  if (data.action === 'FINISH' && data.status === 'NOK' && data.stationId === 'laboratorio' && workItemId && !data.skipSideEffects) {
+    try {
+      console.log(`⚠️ Item ${data.itemCode} reprovado no Laboratório. Movendo para UTI...`);
+      const targetStation = await materialFlowService.moveToStation(workItemId, data.stationId, 'uti');
+      if (targetStation) {
+        console.log(`✅ Item ${data.itemCode} movido para UTI`);
+      }
+    } catch (error) {
+      console.error('⚠️ Erro ao mover item para UTI:', error);
+    }
+  }
+
   // ✅ MOVIMENTAÇÃO AUTOMÁTICA: Se finalizado com sucesso, mover para próxima estação (se não for para pular)
   if (data.action === 'FINISH' && data.status === 'OK' && workItemId && !data.skipSideEffects) {
     try {
@@ -1159,21 +1176,24 @@ export async function validateItemForProject(itemCode: string, projectId: string
         };
       }
 
-      const { data: existingLog } = await supabase
-        .from('production_logs')
-        .select('id')
-        .eq('work_item_id', workItem.id)
-        .eq('station_id', stationId)
-        .eq('action', 'FINISH')
-        .eq('status', 'OK') // Apenas se aprovado anteriormente
-        .limit(1)
-        .single();
-      
-      if (existingLog) {
-        return {
-          isValid: false,
-          message: `Este item já foi processado nesta estação`
-        };
+      // ✅ EXCEÇÃO: UTI permite reprocessamento, então pulamos verificação de duplicidade
+      if (stationId !== 'uti') {
+        const { data: existingLog } = await supabase
+          .from('production_logs')
+          .select('id')
+          .eq('work_item_id', workItem.id)
+          .eq('station_id', stationId)
+          .eq('action', 'FINISH')
+          .eq('status', 'OK') // Apenas se aprovado anteriormente
+          .limit(1)
+          .single();
+        
+        if (existingLog) {
+          return {
+            isValid: false,
+            message: `Este item já foi processado nesta estação`
+          };
+        }
       }
     }
     

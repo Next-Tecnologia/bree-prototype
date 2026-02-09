@@ -556,6 +556,7 @@ export interface LogProductionDTO {
   notes?: string;
   hasFuseLink?: boolean;
   skipSideEffects?: boolean;
+  testData?: Record<string, any>;
 }
 
 export interface AssembleDTO {

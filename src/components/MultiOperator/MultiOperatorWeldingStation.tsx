@@ -4,6 +4,9 @@ import { useNavigate } from 'react-router-dom';
 import { useMultiOperatorSlots } from '../../hooks/useMultiOperatorSlots';
 import { OperatorSlot } from './OperatorSlot';
 import { GlobalMetrics } from './GlobalMetrics';
+import { DocumentViewer } from '../DocumentViewer';
+import { api } from '../../services/api';
+import { Project } from '../../types';
 
 interface MultiOperatorWeldingStationProps {
   stationId: string;
@@ -35,12 +38,71 @@ export function MultiOperatorWeldingStation({
     globalMetrics,
     activeSlotId,
     handleScan,
+    logoutSlot,
     isProcessing
   } = useMultiOperatorSlots({
     stationId,
     slotCount,
     enableSound
   });
+
+  // Estado para visualizador de documentos
+  const [selectedProject, setSelectedProject] = useState<Project | undefined>(undefined);
+  const [isDocsOpen, setIsDocsOpen] = useState(false);
+
+  // Handler para Logout
+  const handleLogout = (slotId: string) => {
+    if (window.confirm('Tem certeza que deseja deslogar deste posto?')) {
+      logoutSlot(slotId);
+    }
+  };
+
+  // Handler para Documentos
+  const handleOpenDocs = async (slotId: string) => {
+    const slot = slots.find(s => s.id === slotId);
+    if (!slot || !slot.projectId) return;
+
+    try {
+      // Buscar projeto completo para ter acesso aos documentos
+      // projectId no slot está no formato "PI-ITEM" (ex: 55555-07)
+      // Precisamos buscar o ID interno ou buscar pelo código
+      // O endpoint api.projects.getActive retorna lista, podemos filtrar
+      const activeProjects = await api.projects.getActive();
+      const project = activeProjects.find((p: any) => `${p.piNumber}-${p.item}` === slot.projectId);
+      
+      if (project) {
+        // Adapter para o tipo Project (similar ao TestingStation)
+        const projectAdapter: Project = {
+            id: project.id,
+            piNumber: project.piNumber,
+            item: project.item,
+            customerName: project.customerName,
+            model: project.model,
+            totalCoils: project.totalCoils,
+            producedCoils: project.producedCoils || 0,
+            status: project.status,
+            startDate: new Date(project.startDate),
+            coilsWithFuseLink: project.coilsWithFuseLink || 0,
+            specifications: {
+              voltage: project.specifications?.voltage || 'N/A',
+              capacitance: project.specifications?.capacitance || 'N/A',
+              coilsPerCapacitor: project.specifications?.coilsPerCapacitor || 0,
+              hasFuseLink: project.specifications?.hasFuseLink || false
+            },
+            windingSpecs: project.windingSpecs,
+            documents: project.documents // Garante que documentos venham
+        };
+        
+        setSelectedProject(projectAdapter);
+        setIsDocsOpen(true);
+      } else {
+        alert('Projeto não encontrado.');
+      }
+    } catch (error) {
+      console.error('Erro ao buscar documentos:', error);
+      alert('Erro ao carregar documentos.');
+    }
+  };
 
   // Auto-focus no scanner ao montar
   useEffect(() => {
@@ -156,11 +218,22 @@ export function MultiOperatorWeldingStation({
                 slotData={slot}
                 isActive={slot.id === activeSlotId}
                 slotNumber={index + 1}
+                onLogout={handleLogout}
+                onOpenDocs={handleOpenDocs}
               />
             </div>
           ))}
         </div>
       </main>
+
+      {/* Document Viewer Modal */}
+      <DocumentViewer
+        isOpen={isDocsOpen}
+        onClose={() => setIsDocsOpen(false)}
+        documents={selectedProject?.documents || []}
+        specs={selectedProject?.windingSpecs}
+        project={selectedProject}
+      />
 
       {/* Scanner Input Global (Invisível mas funcional) */}
       <form 

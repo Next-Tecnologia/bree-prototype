@@ -1,5 +1,5 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { CheckCircle, XCircle, ScanLine, AlertTriangle, Battery } from 'lucide-react';
+import { CheckCircle, XCircle, ScanLine, AlertTriangle, Battery, Calculator, FileText } from 'lucide-react';
 import { useStationLogic } from '../../hooks/useStationLogic';
 import { StationLayout } from '../Layout/StationLayout';
 import { TimerDisplay } from '../TimerDisplay';
@@ -19,6 +19,7 @@ type TestStatus = 'idle' | 'testing' | 'approved' | 'rejected';
 export function TestingStation({ title, stationId, inputLabel, unitLabel }: TestingStationProps) {
   const logic = useStationLogic();
   const inputRef = useRef<HTMLInputElement>(null);
+  const capacitanceInputRef = useRef<HTMLInputElement>(null);
   
   // Local State
   const [testStatus, setTestStatus] = useState<TestStatus>('idle');
@@ -40,6 +41,13 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
   // Reject Dialog
   const [showRejectDialog, setShowRejectDialog] = useState(false);
   const [rejectReason, setRejectReason] = useState('');
+
+  // ✅ Capacitance/Result Dialog State
+  const [showCapacitanceModal, setShowCapacitanceModal] = useState(false);
+  const [capacitanceValue, setCapacitanceValue] = useState('');
+  const [observation, setObservation] = useState('');
+  // Simplificado: type 'approve' ou 'reject'. Reason vai no observation.
+  const [pendingAction, setPendingAction] = useState<{ type: 'approve' | 'reject' } | null>(null);
 
   // Carregar métricas reais
   useEffect(() => {
@@ -78,10 +86,17 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
 
   // Focus management
   useEffect(() => {
-    if (logic.flowStep === 'operation' && !logic.isPaused && testStatus !== 'testing') {
+    if (logic.flowStep === 'operation' && !logic.isPaused && testStatus !== 'testing' && !showCapacitanceModal && !showRejectDialog) {
       setTimeout(() => inputRef.current?.focus(), 100);
     }
-  }, [logic.flowStep, logic.isPaused, testStatus]);
+  }, [logic.flowStep, logic.isPaused, testStatus, showCapacitanceModal, showRejectDialog]);
+
+  // Focus capacitance input when modal opens
+  useEffect(() => {
+    if (showCapacitanceModal) {
+      setTimeout(() => capacitanceInputRef.current?.focus(), 100);
+    }
+  }, [showCapacitanceModal]);
 
   const handleScan = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -181,41 +196,11 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
     }
   };
 
-  const handleApprove = async () => {
-    if (!currentItem) return;
-    
-    try {
-      await logic.logProduction(currentItem, 1, 'OK');
-      
-      // ✅ Registrar duração do teste
-      if (testStartTimeRef.current) {
-        const duration = (Date.now() - testStartTimeRef.current) / 1000;
-        setTestDurations(prev => [...prev, duration]);
-        testStartTimeRef.current = null;
-      }
+  const finishTest = async (status: 'OK' | 'NOK', reason: string = '', testData?: any) => {
+      if (!currentItem) return;
 
-      setTestStatus('approved');
-      logic.stopTimer();
-      
-      // Auto reset after 2 seconds
-      setTimeout(() => {
-        setTestStatus('idle');
-        setCurrentItem(null);
-        inputRef.current?.focus();
-      }, 2000);
-    } catch (error: any) {
-      alert(`Erro ao aprovar: ${error.message}`);
-    }
-  };
-
-  const handleReject = () => {
-    setShowRejectDialog(true);
-  };
-
-  const handleConfirmReject = async () => {
-    if (rejectReason.trim() && currentItem) {
       try {
-        await logic.logProduction(currentItem, 1, 'NOK', rejectReason);
+        await logic.logProduction(currentItem, 1, status, reason, testData);
         
         // ✅ Registrar duração do teste
         if (testStartTimeRef.current) {
@@ -224,9 +209,7 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
           testStartTimeRef.current = null;
         }
 
-        setTestStatus('rejected');
-        setShowRejectDialog(false);
-        setRejectReason('');
+        setTestStatus(status === 'OK' ? 'approved' : 'rejected');
         logic.stopTimer();
         
         // Auto reset after 2 seconds
@@ -236,38 +219,92 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
           inputRef.current?.focus();
         }, 2000);
       } catch (error: any) {
-        alert(`Erro ao reprovar: ${error.message}`);
+        alert(`Erro ao salvar: ${error.message}`);
       }
+  };
+
+  const handleApprove = async () => {
+    if (!currentItem) return;
+
+    // ✅ Teste a Seco: Novo fluxo unificado (Aprovação)
+    if (stationId === 'teste-seco') {
+       setPendingAction({ type: 'approve' });
+       setShowCapacitanceModal(true);
+       return;
     }
+    
+    await finishTest('OK');
+  };
+
+  const handleReject = () => {
+    // ✅ Teste a Seco: Novo fluxo unificado (Reprovação)
+    if (stationId === 'teste-seco') {
+        setPendingAction({ type: 'reject' });
+        setShowCapacitanceModal(true);
+        return;
+    }
+
+    setShowRejectDialog(true);
+  };
+
+  const handleConfirmReject = async () => {
+    if (rejectReason.trim() && currentItem) {
+      await finishTest('NOK', rejectReason);
+      setShowRejectDialog(false);
+      setRejectReason('');
+    }
+  };
+
+  const handleConfirmCapacitance = async () => {
+    if (!pendingAction) return;
+    
+    // ✅ Validação 1: Capacitância obrigatória
+    if (!capacitanceValue.trim()) {
+        // Você pode usar um toast ou estado de erro aqui, por enquanto alert é seguro
+        alert('A capacitância é obrigatória.');
+        // Focar novamente
+        setTimeout(() => capacitanceInputRef.current?.focus(), 100);
+        return;
+    }
+
+    // ✅ Validação 2: Observação obrigatória se REJEITADO
+    if (pendingAction.type === 'reject' && !observation.trim()) {
+        alert('O motivo da reprovação é obrigatório.');
+        return;
+    }
+    
+    const status = pendingAction.type === 'approve' ? 'OK' : 'NOK';
+    const reason = observation; // Usa observação como reason/notes
+    
+    const testData = { capacitance: capacitanceValue };
+
+    await finishTest(status, reason, testData);
+    
+    // Reset
+    setShowCapacitanceModal(false);
+    setCapacitanceValue('');
+    setObservation('');
+    setPendingAction(null);
   };
 
   // Calculations
   const totalTested = approvedCount + rejectedCount;
-  
-  // ✅ Approval Rate: Default 100% (Modificado conforme solicitação)
   const approvalRate = totalTested > 0 ? Math.round((approvedCount / totalTested) * 100) : 100;
-
-  // ✅ Potential Rate Calculation (Capacidade Estimada)
-  // Média de duração dos testes nesta sessão
   const avgDuration = testDurations.length > 0 
       ? testDurations.reduce((a, b) => a + b, 0) / testDurations.length 
       : 0;
-  
-  // Se avgDuration > 0, calcula Capacidade Hora (3600 / avgDuration)
   const potentialHourlyRate = avgDuration > 0 ? 3600 / avgDuration : 0;
 
   const Metrics = (
     <>
       <div className="bg-[#2a2a2a] p-4 rounded-xl border border-[#3a3a3a] flex flex-col justify-center shadow-lg">
-         {/* ✅ Rhythm based on potential capacity */}
          <RhythmMonitor 
             currentRate={potentialHourlyRate} 
-            targetRate={0} // Target 0 para evitar cálculo de porcentagem/warning
+            targetRate={0} 
             label="Capacidade Estimada (Un/h)" 
          />
       </div>
       
-      {/* ✅ Tested Today Card (Custom - Sem meta de projeto) */}
       <div className="bg-[#1a1a1a] p-4 rounded-lg h-full flex flex-col justify-between border border-[#3a3a3a] shadow-lg">
           <div className="text-[#a0a0a0] text-xs mb-2 uppercase tracking-wide">
             Testados Hoje ({unitLabel})
@@ -279,7 +316,6 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
                 {totalTested}
               </span>
             </div>
-            {/* Opcional: Mostrar Total do Projeto apenas como referência informativa se disponível */}
             {logic.selectedProject && (
                <div className="text-[#555] text-xs">
                   Proj: {logic.selectedProject.totalCoils}
@@ -446,7 +482,7 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
             </div>
         </div>
 
-        {/* Reject Dialog */}
+        {/* Reject Dialog (Padrão para outros postos) */}
         {showRejectDialog && (
           <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 p-4">
             <div className="bg-[#2a2a2a] rounded-2xl max-w-md w-full p-6 border-2 border-[#ff4444]">
@@ -489,6 +525,99 @@ export function TestingStation({ title, stationId, inputLabel, unitLabel }: Test
                 }`}
               >
                 CONFIRMAR REPROVAÇÃO
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Unified Test Result Dialog (Para Teste a Seco) */}
+        {showCapacitanceModal && pendingAction && (
+          <div className="fixed inset-0 bg-black bg-opacity-75 flex items-center justify-center z-50 p-4">
+            <div className={`bg-[#2a2a2a] rounded-2xl max-w-md w-full p-6 border-2 ${pendingAction.type === 'approve' ? 'border-[#00ff88]' : 'border-[#ff4444]'}`}>
+              <div className="flex items-center justify-between mb-6">
+                <h2 className={`text-2xl font-bold flex items-center gap-2 ${pendingAction.type === 'approve' ? 'text-[#00ff88]' : 'text-[#ff4444]'}`}>
+                  {pendingAction.type === 'approve' ? (
+                      <><CheckCircle className="w-8 h-8" /> Aprovar Item</>
+                  ) : (
+                      <><XCircle className="w-8 h-8" /> Reprovar Item</>
+                  )}
+                </h2>
+                <button 
+                  onClick={() => {
+                     setShowCapacitanceModal(false);
+                     setCapacitanceValue('');
+                     setObservation('');
+                     setPendingAction(null);
+                  }}
+                  className="text-[#a0a0a0] hover:text-white transition-colors"
+                >
+                  <XCircle className="w-6 h-6" />
+                </button>
+              </div>
+
+              {/* Capacitância */}
+              <div className="mb-6">
+                <label className="text-white font-bold text-sm mb-2 flex items-center gap-2">
+                  <Calculator className="w-4 h-4 text-[#0066ff]" />
+                  Capacitância medida (µF) <span className="text-[#ff4444] text-xs">* Obrigatório</span>
+                </label>
+                <input
+                  ref={capacitanceInputRef}
+                  type="text" 
+                  value={capacitanceValue} 
+                  onChange={e => setCapacitanceValue(e.target.value)} 
+                  placeholder="Ex: 5.45"
+                  className="w-full bg-[#1a1a1a] text-white text-2xl font-mono text-center px-4 py-4 rounded-xl border-2 border-[#3a3a3a] focus:border-[#0066ff] focus:outline-none focus:ring-2 focus:ring-[#0066ff]"
+                  onKeyDown={(e) => {
+                    // Se for approve, enter submete. Se for reject, enter não submete para forçar observação?
+                    // Melhor padrão: Enter no input vai pro próximo campo ou submete se for tudo válido
+                    if (e.key === 'Enter') {
+                        e.preventDefault();
+                        if (pendingAction.type === 'approve') {
+                            handleConfirmCapacitance();
+                        } else {
+                            // Se reject, focar na observação
+                            document.getElementById('observation-input')?.focus();
+                        }
+                    }
+                  }}
+                />
+              </div>
+
+              {/* Observação / Motivo */}
+              <div className="mb-6">
+                <label className={`font-bold text-sm mb-2 flex items-center gap-2 ${pendingAction.type === 'reject' ? 'text-[#ff4444]' : 'text-[#a0a0a0]'}`}>
+                  <FileText className="w-4 h-4" />
+                  {pendingAction.type === 'reject' ? 'Motivo da Reprovação' : 'Observações'}
+                  {pendingAction.type === 'reject' ? (
+                      <span className="text-[#ff4444] text-xs">* Obrigatório</span>
+                  ) : (
+                      <span className="text-[#555] text-xs">(Opcional)</span>
+                  )}
+                </label>
+                <textarea
+                  id="observation-input"
+                  value={observation} 
+                  onChange={e => setObservation(e.target.value)} 
+                  placeholder={pendingAction.type === 'reject' ? "Descreva o defeito encontrado..." : "Alguma observação adicional..."}
+                  className={`w-full bg-[#1a1a1a] text-white px-4 py-3 rounded-xl border-2 border-[#3a3a3a] focus:outline-none min-h-[100px] focus:ring-2 ${
+                      pendingAction.type === 'reject' ? 'focus:border-[#ff4444] focus:ring-[#ff4444]' : 'focus:border-[#00ff88] focus:ring-[#00ff88]'
+                  }`}
+                />
+              </div>
+
+              <button 
+                onClick={handleConfirmCapacitance}
+                disabled={!capacitanceValue.trim() || (pendingAction.type === 'reject' && !observation.trim())}
+                className={`w-full py-4 rounded-xl font-bold text-xl transition-all ${
+                  (!capacitanceValue.trim() || (pendingAction.type === 'reject' && !observation.trim()))
+                    ? 'bg-[#3a3a3a] text-[#6a6a6a] cursor-not-allowed'
+                    : pendingAction.type === 'approve'
+                        ? 'bg-[#00ff88] text-[#1a1a1a] hover:bg-[#00dd77] active:scale-95'
+                        : 'bg-[#ff4444] text-white hover:bg-[#dd3333] active:scale-95'
+                }`}
+              >
+                CONFIRMAR {pendingAction.type === 'approve' ? 'APROVAÇÃO' : 'REPROVAÇÃO'}
               </button>
             </div>
           </div>

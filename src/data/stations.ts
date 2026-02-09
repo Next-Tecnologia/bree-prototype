@@ -34,6 +34,11 @@ export const MOCK_DOCUMENTS: ProductionDocument[] = [
 export const MOCK_WINDING_SPECS: WindingSpecs = {
   aluminumLength: '45.5m',
   axisDiameter: '25mm',
+  coilLength: '120mm',
+  turns: '125',
+  doubleMargin: '5mm',
+  spaceFactor: '0.92',
+  coilCount: '6',
   materialDisposition: [
     { position: 1, material: 'Alumínio', type: 'A3', code: 'AL-001', quantity: '1' },
     { position: 2, material: 'Filme', type: 'A3', code: 'FL-002', quantity: '2' },
@@ -43,16 +48,56 @@ export const MOCK_WINDING_SPECS: WindingSpecs = {
     { position: 7, material: 'Filme', type: 'A3', code: 'FL-002', quantity: '2' }
   ],
   materialObservation: 'Superfície rugosa ou sem brilho voltada para baixo',
-  sectionFeatures: {
-    voltsPerSection: '440V',
-    dryCapacitance: '8.33 uF',
-    spaceFactor: '0.92',
-    turns: '125',
-    frequency: '60Hz'
+  technicalFeatures: {
+    power: '100KVAR',
+    voltage: '7960V',
+    current: '12.5A',
+    capacitance: '50 kVAr',
+    type: 'MH',
+    frequency: '60Hz',
+    nbi: '34 /110 KV',
+    capacitanceRangeMin: '49',
+    capacitanceRangeMax: '51',
+    dryCapacitanceRangeMin: '8.1',
+    dryCapacitanceRangeMax: '8.5',
+    impregnatedCapacitanceRangeMin: '8.2',
+    impregnatedCapacitanceRangeMax: '8.4',
+    phases: '3',
+    isThreePhase: 'Sim',
+    connectionType: 'Delta',
+    wrappingCoils: '6',
+    seriesCoils: '3',
+    parallelCoils: '2',
+    boxHeight: '400mm',
+    boxWidth: '300mm',
+    boxDepth: '150mm'
   },
-  appliedVoltageTest: {
-    dcVoltage5s: '2150V',
-    maxThickness: '45mm'
+  components: {
+    fuseLinkModel: 'FL-100',
+    hasLateralResistor: 'Não',
+    resistorType: 'R-50',
+    resistorSeries: '2',
+    resistorParallel: '1',
+    braidModel: 'B-10',
+    bushingType1: 'G457',
+    bushingQty1: 2,
+    bushingType2: '',
+    bushingQty2: 0
+  },
+  assemblyFeatures: {
+    assemblyDrawing: 'DES-00123',
+    coreSeriesCoils: '3',
+    coreParallelCoils: '2',
+    sidePlate: 'Placa B',
+    weldingSeriesCoils: '3',
+    weldingParallelCoils: '2',
+    weldingConnectionType: 'Série-Paralelo',
+    weldingPaths: '2',
+    boxDimensions: '400x300x150mm',
+    capacitorWeight: '25kg',
+    handleHeight: '130mm',
+    wrappingCoils: '6',
+    sideWedge: 'Calço A'
   },
   dimensions: {
     image: 'bobina.png',
@@ -65,6 +110,18 @@ export const MOCK_WINDING_SPECS: WindingSpecs = {
       'F': '70mm',
       'G': '60mm',
     }
+  },
+  // Legacy fields kept optional
+  sectionFeatures: {
+    voltsPerSection: '440V',
+    dryCapacitance: '8.33 uF',
+    spaceFactor: '0.92',
+    turns: '125',
+    frequency: '60Hz'
+  },
+  appliedVoltageTest: {
+    dcVoltage5s: '2150V',
+    maxThickness: '45mm'
   },
   coreFeatures: {
     assemblyDrawing: 'DES-00123',
@@ -198,6 +255,13 @@ export const STATIONS: Station[] = [{
   status: 'idle',
   productsProcessedToday: 0,
   averageTime: '10 min',
+  efficiency: 0
+}, {
+  id: 'uti',
+  name: 'UTI - Retrabalho',
+  status: 'idle',
+  productsProcessedToday: 0,
+  averageTime: '30 min',
   efficiency: 0
 }];
 export const MOCK_PROJECTS: Project[] = [{
