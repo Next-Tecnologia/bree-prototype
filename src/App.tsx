@@ -3,6 +3,7 @@ import { Routes, Route, useNavigate, useParams } from 'react-router-dom';
 import { Dashboard } from './pages/Dashboard';
 import { StationView } from './pages/StationView';
 import { BobinagemStationV2 } from './pages/BobinagemStation';
+import { TesteBobinasStation } from './pages/TesteBobinasStation';
 import { SoldaEloStationV2 } from './pages/SoldaEloStation';
 import { MontagemNucleoStationV2 } from './pages/MontagemNucleoStation';
 import { SoldaAluminioStationV2 } from './pages/SoldaAluminioStation';
@@ -55,6 +56,7 @@ export function App() {
   const handleStationClick = (stationId: string) => {
     const routeMap: Record<string, string> = {
       'bobinagem': '/bobinagem',
+      'teste-bobinas': '/teste-bobinas',
       'solda-elo': '/solda-elo',
       'montagem-nucleo': '/montagem-nucleo',
       'solda-aluminio': '/solda-aluminio',
@@ -92,6 +94,7 @@ export function App() {
         
         {/* Specific Stations */}
         <Route path="/bobinagem" element={<StationWrapper Component={BobinagemStationV2} />} />
+        <Route path="/teste-bobinas" element={<StationWrapper Component={TesteBobinasStation} />} />
         <Route path="/solda-elo" element={<StationWrapper Component={SoldaEloStationV2} />} />
         <Route path="/montagem-nucleo" element={<StationWrapper Component={MontagemNucleoStationV2} />} />
         <Route path="/solda-aluminio" element={<MultiOperatorSoldaAluminioStation />} />

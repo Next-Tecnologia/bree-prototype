@@ -368,6 +368,7 @@ export interface MachineConfiguration {
   standardTimeImpregnation?: number;
   bufferDays?: number;
   height?: number; // Altura interna máxima da autoclave em mm
+  integrated_test?: boolean; // Se verdadeiro, pula a etapa de teste (Bobinagem -> Solda Elo/Montagem Núcleo)
 }
 
 export interface Machine {

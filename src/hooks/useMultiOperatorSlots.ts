@@ -55,23 +55,68 @@ export function useMultiOperatorSlots({
   const audioRefs = useRef<Record<string, HTMLAudioElement>>({});
   const inactivityTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
 
-  // Inicializar slots
+  // Inicializar slots (com recuperação de sessão via LocalStorage)
   useEffect(() => {
-    const initialSlots: OperatorSlotData[] = Array.from({ length: slotCount }, (_, i) => ({
-      id: `slot-${i + 1}`,
-      state: 'idle' as SlotState,
-      operator: null,
-      sessionId: null,
-      currentItem: null,
-      projectId: null,
-      startTime: null,
-      accumulatedTime: 0,
-      error: null,
-      lastScanTime: null,
-      lastActivity: null
-    }));
+    const storageKey = `multi-op-slots-${stationId}`;
+    const savedState = localStorage.getItem(storageKey);
+    
+    let initialSlots: OperatorSlotData[] = [];
+
+    if (savedState) {
+      try {
+        const parsed = JSON.parse(savedState);
+        const now = new Date();
+        const MAX_AGE_MS = 12 * 60 * 60 * 1000; // 12 horas
+
+        // Validar e hidratar datas
+        initialSlots = parsed.map((slot: any) => ({
+          ...slot,
+          startTime: slot.startTime ? new Date(slot.startTime) : null,
+          lastScanTime: slot.lastScanTime ? new Date(slot.lastScanTime) : null,
+          lastActivity: slot.lastActivity ? new Date(slot.lastActivity) : null
+        }));
+
+        // Verificar se os dados são muito antigos (baseado na lastActivity do primeiro slot ativo)
+        const activeSlot = initialSlots.find(s => s.lastActivity);
+        if (activeSlot && activeSlot.lastActivity && (now.getTime() - activeSlot.lastActivity.getTime() > MAX_AGE_MS)) {
+          console.warn('Estado salvo expirado. Iniciando limpo.');
+          initialSlots = []; // Força reset se expirado
+        } else {
+          console.log('Sessão recuperada do LocalStorage');
+        }
+      } catch (e) {
+        console.error('Erro ao recuperar sessão:', e);
+        initialSlots = [];
+      }
+    }
+
+    // Se não recuperou ou estava inválido/vazio, cria novos
+    if (initialSlots.length === 0 || initialSlots.length !== slotCount) {
+      initialSlots = Array.from({ length: slotCount }, (_, i) => ({
+        id: `slot-${i + 1}`,
+        state: 'idle' as SlotState,
+        operator: null,
+        sessionId: null,
+        currentItem: null,
+        projectId: null,
+        startTime: null,
+        accumulatedTime: 0,
+        error: null,
+        lastScanTime: null,
+        lastActivity: null
+      }));
+    }
+
     setSlots(initialSlots);
-  }, [slotCount]);
+  }, [slotCount, stationId]);
+
+  // Persistir estado no LocalStorage
+  useEffect(() => {
+    if (slots.length > 0) {
+      const storageKey = `multi-op-slots-${stationId}`;
+      localStorage.setItem(storageKey, JSON.stringify(slots));
+    }
+  }, [slots, stationId]);
 
   // Carregar sons
   useEffect(() => {
@@ -288,7 +333,7 @@ export function useMultiOperatorSlots({
   }, [slots, updateSlot]);
 
   // Processar scan de operador
-  const procesOperatorScan = useCallback(async (code: string): Promise<boolean> => {
+  const procesOperatorScan = useCallback(async (code: string, targetSlotId?: string): Promise<boolean> => {
     // Normalizar badge para comparação consistente
     const normalizedScannedBadge = normalizeBadgeCode(code);
     
@@ -299,27 +344,49 @@ export function useMultiOperatorSlots({
       return normalizedOperatorBadge === normalizedScannedBadge;
     });
     
-    // SE JÁ ESTÁ ATIVO
+    // SE JÁ ESTÁ ATIVO (Logout ou Erro)
     if (activeSlot) {
-      // Se estava apenas Logado (Assigned), ativar para Ready
-      if (activeSlot.state === 'assigned') {
-        updateSlot(activeSlot.id, {
-          state: 'ready-for-item',
-          lastScanTime: new Date()
-        });
-        playSound('operatorScanSuccess');
-        return true;
+      // Se temos um slot alvo (prefixo) e o operador está em OUTRO slot
+      if (targetSlotId && activeSlot.id !== targetSlotId) {
+         showError(targetSlotId, 'badge-already-active');
+         return false;
+      }
+
+      // Se escaneou o mesmo crachá no mesmo slot (ou sem alvo específico) -> LOGOUT
+      // Isso permite deslogar apenas escaneando o crachá novamente
+      if (!targetSlotId || activeSlot.id === targetSlotId) {
+          resetSlot(activeSlot.id);
+          playSound('finishSuccess'); // Som de logout
+          return true;
       }
       
-      // Se já estava Ready ou trabalhando, apenas avisa que já está lá
       showError(activeSlot.id, 'badge-already-active');
       return false;
     }
 
     // SE NÃO ESTÁ ATIVO (LOGIN)
-    // Buscar slot idle
-    const idleSlot = slots.find(s => s.state === 'idle');
-    if (!idleSlot) {
+    let targetSlot;
+
+    if (targetSlotId) {
+        // Se temos um alvo específico (via prefixo)
+        targetSlot = slots.find(s => s.id === targetSlotId);
+        
+        // Se slot alvo já está ocupado, erro
+        if (targetSlot && targetSlot.state !== 'idle') {
+            showError(targetSlotId, 'all-slots-occupied'); // Mensagem genérica de ocupado
+            return false;
+        }
+        
+        if (!targetSlot) {
+            console.error(`Slot alvo ${targetSlotId} não existe`);
+            return false;
+        }
+    } else {
+        // Buscar slot idle (comportamento padrão)
+        targetSlot = slots.find(s => s.state === 'idle');
+    }
+
+    if (!targetSlot) {
       // Criar erro temporário visual
       const tempSlotId = 'temp-error';
       showError(tempSlotId, 'all-slots-occupied');
@@ -327,7 +394,7 @@ export function useMultiOperatorSlots({
     }
 
     // Validar operador no backend
-    updateSlot(idleSlot.id, { state: 'scanning-operator' });
+    updateSlot(targetSlot.id, { state: 'scanning-operator' });
 
     try {
       const operators = await api.operators.getActive(stationId);
@@ -339,36 +406,36 @@ export function useMultiOperatorSlots({
       });
 
       if (!operator) {
-        showError(idleSlot.id, 'badge-invalid');
+        showError(targetSlot.id, 'badge-invalid');
         return false;
       }
 
-      // LOGIN: Vai para 'assigned' (aguardando segundo scan para ativar)
-      updateSlot(idleSlot.id, {
-        state: 'assigned',
+      // LOGIN: Vai direto para 'ready-for-item' (Sempre Ativo)
+      updateSlot(targetSlot.id, {
+        state: 'ready-for-item',
         operator,
         lastScanTime: new Date()
       });
 
       // Configurar timeout de inatividade
-      setupInactivityTimeout(idleSlot.id);
+      setupInactivityTimeout(targetSlot.id);
 
       playSound('operatorScanSuccess');
       return true;
 
     } catch (error) {
       console.error('Erro ao validar operador:', error);
-      showError(idleSlot.id, 'validation-error');
+      showError(targetSlot.id, 'validation-error');
       return false;
     }
   }, [slots, stationId, showError, updateSlot, playSound, setupInactivityTimeout]);
 
   // Processar scan de item (iniciar ou finalizar)
-  const processItemScan = useCallback(async (code: string): Promise<boolean> => {
-    // Verificar se é para iniciar ou finalizar
-    // Comparar com código original, não normalizado
+  const processItemScan = useCallback(async (code: string, targetSlotId?: string, bypassAuth: boolean = false): Promise<boolean> => {
+    // Verificar se é para finalizar (prioridade)
+    // Se temos targetSlotId, verificamos apenas ele
     const weldingSlot = slots.find(s => 
-      s.state === 'welding' && s.currentItem === code
+      s.state === 'welding' && s.currentItem === code && (!targetSlotId || s.id === targetSlotId)
     );
 
     if (weldingSlot) {
@@ -376,8 +443,26 @@ export function useMultiOperatorSlots({
       return await finishWelding(weldingSlot.id);
     }
 
-    // INICIAR SOLDA - Buscar slot pronto
-    const readySlot = slots.find(s => s.state === 'ready-for-item');
+    // INICIAR SOLDA
+    let readySlot;
+
+    if (targetSlotId) {
+        // Alvo específico (Prefixo)
+        readySlot = slots.find(s => s.id === targetSlotId);
+        
+        // Se bypassAuth é true, aceitamos estado 'assigned' também
+        const validStates = bypassAuth ? ['ready-for-item', 'assigned'] : ['ready-for-item'];
+        
+        if (readySlot && !validStates.includes(readySlot.state)) {
+             // Se slot existe mas não está pronto (ex: idle ou ocupado com outra coisa)
+             if (readySlot.state === 'idle') showError(targetSlotId, 'no-operator-ready');
+             else if (readySlot.state === 'welding') showError(targetSlotId, 'item-already-processed'); // Já soldando outro
+             return false;
+        }
+    } else {
+        // Busca padrão
+        readySlot = slots.find(s => s.state === 'ready-for-item');
+    }
     
     if (!readySlot) {
       showError('temp-error', 'no-operator-ready');
@@ -488,10 +573,10 @@ export function useMultiOperatorSlots({
 
       playSound('finishSuccess');
 
-      // Voltar para estado 'assigned' (Logado, mas precisa confirmar identidade para próxima peça)
+      // Voltar para estado 'ready-for-item' (Sempre Ativo)
       setTimeout(() => {
         updateSlot(slotId, {
-          state: 'assigned',
+          state: 'ready-for-item',
           sessionId: null,
           currentItem: null,
           projectId: null,
@@ -515,19 +600,35 @@ export function useMultiOperatorSlots({
   // Handler principal de scan
   const handleScan = useCallback(async (code: string) => {
     if (isProcessing) return;
-    if (!shouldProcessScan(code, TIMEOUT_CONFIG.scanDebounce)) return;
+    
+    // Tratamento de prefixo (Hardware Binding)
+    // Formato esperado: "SLOT-01-CODE" -> slot-1
+    const prefixMatch = code.match(/^(SLOT-(\d+)-)(.*)$/i);
+    let cleanCode = code;
+    let targetSlotId: string | undefined;
+    let bypassAuth = false;
+
+    if (prefixMatch) {
+        const slotNum = parseInt(prefixMatch[2], 10);
+        targetSlotId = `slot-${slotNum}`;
+        cleanCode = prefixMatch[3];
+        bypassAuth = true; // Prefixo garante origem, pula verificação de 'ready'
+        console.log(`🔌 Scan via hardware no ${targetSlotId}: ${cleanCode}`);
+    }
+
+    if (!shouldProcessScan(cleanCode, TIMEOUT_CONFIG.scanDebounce)) return;
 
     setIsProcessing(true);
 
     try {
-      const scanType = detectScanType(code);
+      const scanType = detectScanType(cleanCode);
 
       if (scanType === 'operator') {
-        await procesOperatorScan(code);
+        await procesOperatorScan(cleanCode, targetSlotId);
       } else if (scanType === 'item') {
-        await processItemScan(code);
+        await processItemScan(cleanCode, targetSlotId, bypassAuth);
       } else {
-        console.warn('Código desconhecido:', code);
+        console.warn('Código desconhecido:', cleanCode);
         playSound('error');
       }
     } finally {

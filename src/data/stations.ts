@@ -156,6 +156,13 @@ export const STATIONS: Station[] = [{
   averageTime: '12 min',
   efficiency: 94
 }, {
+  id: 'teste-bobinas',
+  name: 'Teste das Bobinas',
+  status: 'idle',
+  productsProcessedToday: 0,
+  averageTime: '5 min',
+  efficiency: 0
+}, {
   id: 'solda-elo',
   name: 'Solda do Elo Fusível',
   status: 'active',

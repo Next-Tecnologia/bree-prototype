@@ -42,7 +42,9 @@ interface WorkItem {
  * - Autoclave: Se ciclo = 'secagem' → maquina-impregnacao, senão → estufa
  */
 const PRODUCTION_FLOW: Record<string, string | ((project: ProjectData) => string)> = {
-  'bobinagem': (project: ProjectData) => 
+  'bobinagem': 'teste-bobinas',
+  
+  'teste-bobinas': (project: ProjectData) => 
     project.has_fuse_link ? 'solda-elo' : 'montagem-nucleo',
   
   'solda-elo': 'montagem-nucleo',

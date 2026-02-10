@@ -114,6 +114,7 @@ export async function getAllStations(): Promise<Station[]> {
   // Ordem correta da linha de produção
   const stationOrder = [
     'bobinagem',
+    'teste-bobinas',
     'solda-elo',
     'montagem-nucleo',
     'solda-aluminio',

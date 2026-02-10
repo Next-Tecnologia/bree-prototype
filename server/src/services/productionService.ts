@@ -321,7 +321,9 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
   
   // Se a ação for FINISH, incrementar contador do projeto e da estação
   if (data.action === 'FINISH') {
-    if (projectUuid) {
+    // ✅ CORREÇÃO: Incrementar contador do projeto APENAS no Teste de Bobinas
+    // O progresso do projeto é definido pela quantidade de bobinas TESTADAS
+    if (projectUuid && data.stationId === 'teste-bobinas') {
       const { error: rpcError } = await supabase.rpc('increment_produced_coils', {
         project_id: projectUuid,
         increment: data.quantity || 1
@@ -366,7 +368,7 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
   }
   
   // ✅ REGISTRAR QUALITY_RECORD: Se é estação de teste, criar registro de qualidade
-  const testStations = ['teste-seco', 'laboratorio'];
+  const testStations = ['teste-seco', 'laboratorio', 'teste-bobinas'];
   if (data.action === 'FINISH' && testStations.includes(data.stationId) && workItemId && data.operatorId) {
     try {
       console.log(`📊 Criando registro de qualidade para ${data.itemCode}...`);
@@ -404,6 +406,31 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
     }
   }
 
+  // ✅ FLUXO DE DESCARTE (Teste de Bobinas): Se reprovado, marcar como failed (sucata) e não mover
+  if (data.action === 'FINISH' && data.status === 'NOK' && data.stationId === 'teste-bobinas' && workItemId && !data.skipSideEffects) {
+    try {
+      console.log(`⚠️ Item ${data.itemCode} reprovado no Teste de Bobinas. Marcando como FALHA/SUCATA...`);
+      
+      const { error: failError } = await supabase
+        .from('work_items')
+        .update({
+          status: 'failed',
+          updated_at: new Date().toISOString()
+        })
+        .eq('id', workItemId);
+
+      if (failError) {
+        console.error('❌ Erro ao marcar item como failed:', failError);
+      } else {
+        console.log(`✅ Item ${data.itemCode} descartado com sucesso`);
+        // Atualizar fila da estação (remover da contagem)
+        await supabase.rpc('update_station_queue_count', { station_id: data.stationId });
+      }
+    } catch (error) {
+      console.error('⚠️ Erro ao descartar item:', error);
+    }
+  }
+
   // ✅ MOVIMENTAÇÃO AUTOMÁTICA: Se finalizado com sucesso, mover para próxima estação (se não for para pular)
   if (data.action === 'FINISH' && data.status === 'OK' && workItemId && !data.skipSideEffects) {
     try {
@@ -411,11 +438,59 @@ export async function logProduction(data: LogProductionDTO): Promise<ProductionL
       const projectData = await materialFlowService.getWorkItemProject(workItemId);
       
       if (projectData) {
-        const nextStation = await materialFlowService.moveToNextStation(
-          workItemId,
-          data.stationId,
-          projectData
-        );
+        let nextStation: string | null = null;
+        let skipTest = false;
+
+        // ✅ LÓGICA DE TESTE INTEGRADO (Bobinagem)
+        // Se a máquina tiver teste integrado, pular a etapa de teste e ir direto para o próximo passo
+        if (data.stationId === 'bobinagem' || data.stationId.includes('bobinagem')) {
+          let machineId = data.machineId;
+
+          // Se não veio no DTO, buscar na sessão
+          if (!machineId && data.sessionId) {
+            const { data: session } = await supabase
+              .from('production_sessions')
+              .select('machine_id')
+              .eq('session_id', data.sessionId)
+              .single();
+            
+            if (session) machineId = session.machine_id;
+          }
+
+          if (machineId) {
+            const { data: machine } = await supabase
+              .from('machines')
+              .select('configuration')
+              .eq('id', machineId)
+              .single();
+            
+            // Verificar configuração JSONB
+            if (machine?.configuration && (machine.configuration as any).integrated_test === true) {
+              console.log(`ℹ️ Máquina com teste integrado detectada. Pulando teste de bobinas.`);
+              skipTest = true;
+            }
+          }
+        }
+
+        if (skipTest) {
+          // Determinar destino (simulando a saída do Teste de Bobinas)
+          // Se tem elo -> solda-elo, senão -> montagem-nucleo
+          const targetStation = projectData.has_fuse_link ? 'solda-elo' : 'montagem-nucleo';
+          
+          console.log(`🔀 Redirecionando fluxo (Teste Integrado): Bobinagem -> ${targetStation}`);
+          nextStation = await materialFlowService.moveToStation(
+            workItemId, 
+            data.stationId, 
+            targetStation
+          );
+        } else {
+          // Fluxo normal
+          nextStation = await materialFlowService.moveToNextStation(
+            workItemId,
+            data.stationId,
+            projectData
+          );
+        }
         
         if (nextStation) {
           console.log(`✅ Item ${data.itemCode} movido automaticamente para: ${nextStation}`);

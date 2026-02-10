@@ -183,8 +183,15 @@ export function OperatorSlot({ slotData, isActive, slotNumber, onLogout, onOpenD
       `}
     >
       {/* Badge do Slot */}
-      <div className="absolute top-4 right-4 flex items-center gap-2">
-        {slotData.operator && (
+      <div className="absolute top-4 right-4 flex flex-col items-end gap-2">
+        <div className={`
+          px-3 py-1 rounded-full text-xs font-bold border-2
+          ${isActive ? 'bg-blue-500 text-white border-blue-400' : 'bg-gray-800 text-gray-400 border-gray-700'}
+        `}>
+          SLOT {slotNumber}
+        </div>
+
+        {slotData.operator && slotData.state !== 'welding' && slotData.state !== 'finalizing' && (
           <button
             onClick={(e) => {
               e.stopPropagation();
@@ -196,12 +203,6 @@ export function OperatorSlot({ slotData, isActive, slotNumber, onLogout, onOpenD
             <LogOut className="w-4 h-4" />
           </button>
         )}
-        <div className={`
-          px-3 py-1 rounded-full text-xs font-bold border-2
-          ${isActive ? 'bg-blue-500 text-white border-blue-400' : 'bg-gray-800 text-gray-400 border-gray-700'}
-        `}>
-          SLOT {slotNumber}
-        </div>
       </div>
 
       {/* Header: Estado e Ícone */}
