@@ -466,30 +466,3 @@ Altere a porta no `.env`:
 PORT=3002
 ```
 
----
-
-## 📚 Documentação Adicional
-
-- [Supabase Docs](https://supabase.com/docs)
-- [Express.js Guide](https://expressjs.com/en/guide/routing.html)
-- [TypeScript Handbook](https://www.typescriptlang.org/docs/)
-
----
-
-## 👥 Suporte
-
-Para dúvidas ou problemas:
-
-1. Verifique a seção [Troubleshooting](#troubleshooting)
-2. Consulte os logs do servidor
-3. Entre em contato com a equipe de desenvolvimento
-
----
-
-## 📝 Licença
-
-MIT
-
----
-
-**Desenvolvido por Bree** 🚀

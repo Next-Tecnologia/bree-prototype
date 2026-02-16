@@ -451,13 +451,3 @@ npm install
   ```
 
 ---
-
-## 📞 Precisa de Ajuda?
-
-1. Consulte o [README.md](./README.md) para documentação completa
-2. Verifique os logs do servidor no terminal
-3. Entre em contato com a equipe de desenvolvimento
-
----
-
-**Boa sorte! 🚀**
