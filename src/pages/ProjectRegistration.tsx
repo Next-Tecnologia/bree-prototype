@@ -6,11 +6,8 @@ import {
   Wrench,
   Settings,
   Layers,
-  Cable,
   Plus,
   Trash2,
-  Upload,
-  X,
   Save,
   Search,
   Clock,
@@ -259,10 +256,10 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
         ...mapSpecsToFormData(project.windingSpecs)
     }));
 
-    // Populate Material Rows
+        // Populate Material Rows
     if (project.windingSpecs?.materialDisposition) {
         setMaterialRows(project.windingSpecs.materialDisposition.map((m, idx) => ({
-            id: idx.toString(),
+            id: m.position.toString() + idx.toString(),
             pos: m.position.toString(),
             material: m.material,
             tipo: m.type,
@@ -294,10 +291,6 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
     if (!specs) return {};
     
     // Recalculate ranges for display if needed
-    const dryMin = specs.technicalFeatures?.dryCapacitanceRangeMin;
-    const dryMax = specs.technicalFeatures?.dryCapacitanceRangeMax;
-    const nom = specs.technicalFeatures?.capacitance;
-    
     // Simple reverse calc for display percentages if possible, or leave empty
     // Not strictly necessary as the calculated values are display-only derived from percentages
     
@@ -504,7 +497,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
 
       if (specs.materialDisposition && specs.materialDisposition.length > 0) {
         setMaterialRows(specs.materialDisposition.map((m, idx) => ({
-          id: idx.toString(),
+          id: m.position.toString() + idx.toString(),
           pos: m.position.toString(),
           material: m.material,
           tipo: m.type,
@@ -1221,8 +1214,12 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                 <div className="bg-[#121212] p-6 rounded-xl border border-[#333]">
                   <h3 className="text-white font-bold mb-6">Dimensões da Bobina (Cotas mm)</h3>
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
-                    <div className="bg-[#1a1a1a] aspect-video rounded-lg flex items-center justify-center border-2 border-dashed border-[#333]">
-                      <span className="text-[#666]">Diagrama da Bobina</span>
+                    <div className="bg-[#1a1a1a] rounded-lg border border-[#333] p-4 flex items-center justify-center min-h-[300px]">
+                      <img 
+                        src="/Modelo Hertz - Bobina do Capacitor.png" 
+                        alt="Diagrama da Bobina" 
+                        className="w-full h-auto max-h-[400px] object-contain"
+                      />
                     </div>
                     <div className="grid grid-cols-3 gap-4">
                       {['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I'].map(cota => (
@@ -1433,7 +1430,7 @@ export function ProjectRegistration({ onBack }: ProjectRegistrationProps) {
                     {documents.length === 0 ? (
                         <div className="text-center text-[#666] py-8">Nenhum documento adicionado</div>
                     ) : (
-                        documents.map((doc, index) => (
+                        documents.map((doc) => (
                             <div key={doc.id} className="grid grid-cols-[1fr_2fr_100px_40px] gap-4 items-center bg-[#1a1a1a] p-3 rounded border border-[#333]">
                                 <Input placeholder="Nome do Documento" value={doc.title} onChange={e => handleDocumentChange(doc.id, 'title', e.target.value)} className="!py-2" />
                                 <Input placeholder="Caminho / URL do Arquivo (Ex: /docs/desenho.pdf)" value={doc.url} onChange={e => handleDocumentChange(doc.id, 'url', e.target.value)} className="!py-2" />

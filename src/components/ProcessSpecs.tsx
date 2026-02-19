@@ -1,11 +1,9 @@
-import { useState } from 'react';
-import { WindingSpecs, Project } from '../types';
+import { useState, ElementType } from 'react';
+import { WindingSpecs } from '../types';
 import { Layers, Activity, Zap, Ruler, Settings, Wrench } from 'lucide-react';
-import bobinaImage from '../data/bobina.png';
 
 interface ProcessSpecsProps {
   specs: WindingSpecs;
-  project?: Project;
 }
 
 const TABS = [
@@ -14,7 +12,42 @@ const TABS = [
   { id: 'assembly', label: 'Montagem', icon: Wrench },
 ];
 
-export function ProcessSpecs({ specs, project }: ProcessSpecsProps) {
+// Helper para converter 'S'/'N' para 'Sim'/'Não'
+const formatBoolean = (value: string | undefined) => {
+  if (value === 'S') return 'Sim';
+  if (value === 'N') return 'Não';
+  return '-';
+};
+
+// Componente auxiliar para exibir valores
+const DisplayValue = ({ 
+  label, 
+  value, 
+  highlight = false, 
+  unit = '' 
+}: { 
+  label: string, 
+  value: string | number | undefined | null, 
+  highlight?: boolean, 
+  unit?: string 
+}) => (
+  <div className={`bg-[#1a1a1a] p-3 rounded-lg border ${highlight ? 'border-[#ffd700]/30' : 'border-[#3a3a3a]'}`}>
+     <div className="text-[#a0a0a0] text-xs font-medium uppercase tracking-wide mb-1">{label}</div>
+     <div className={`${highlight ? 'text-[#ffd700]' : 'text-white'} font-bold text-lg`}>
+        {value || '-'} {value && unit}
+     </div>
+  </div>
+);
+
+// Componente auxiliar para títulos de seção
+const SectionTitle = ({ title, icon: Icon }: { title: string, icon: ElementType }) => (
+  <div className="flex items-center gap-2 mb-4 pb-2 border-b border-[#333]">
+    <Icon className="w-5 h-5 text-[#00ff88]" />
+    <h3 className="text-lg font-bold text-white">{title}</h3>
+  </div>
+);
+
+export function ProcessSpecs({ specs }: ProcessSpecsProps) {
   const [activeTab, setActiveTab] = useState('technical');
 
   if (!specs) {
@@ -24,23 +57,6 @@ export function ProcessSpecs({ specs, project }: ProcessSpecsProps) {
       </div>
     );
   }
-
-  // Helper para exibir valores com segurança
-  const DisplayValue = ({ label, value, highlight = false, unit = '' }: { label: string, value: any, highlight?: boolean, unit?: string }) => (
-    <div className={`bg-[#1a1a1a] p-3 rounded-lg border ${highlight ? 'border-[#ffd700]/30' : 'border-[#3a3a3a]'}`}>
-       <div className="text-[#a0a0a0] text-xs font-medium uppercase tracking-wide mb-1">{label}</div>
-       <div className={`${highlight ? 'text-[#ffd700]' : 'text-white'} font-bold text-lg`}>
-          {value || '-'} {value && unit}
-       </div>
-    </div>
-  );
-
-  const SectionTitle = ({ title, icon: Icon }: { title: string, icon: any }) => (
-    <div className="flex items-center gap-2 mb-4 pb-2 border-b border-[#333]">
-      <Icon className="w-5 h-5 text-[#00ff88]" />
-      <h3 className="text-lg font-bold text-white">{title}</h3>
-    </div>
-  );
 
   return (
     <div className="flex flex-col h-full">
@@ -55,7 +71,7 @@ export function ProcessSpecs({ specs, project }: ProcessSpecsProps) {
                 onClick={() => setActiveTab(tab.id)}
                 className={`flex items-center gap-2 px-5 py-3 rounded-t-lg font-medium transition-all whitespace-nowrap relative ${
                   isActive 
-                    ? 'text-[#00ff88] bg-[#1a1a1a] border-t-2 border-[#00ff88] border-x border-[#333]' 
+                    ? 'text-[#00ff88] bg-[#1a1a1a] border-t-2 border-t-[#00ff88] border-x border-x-[#333]' 
                     : 'text-[#888] hover:text-white hover:bg-[#1a1a1a]/50'
                 }`}
               >
@@ -120,7 +136,7 @@ export function ProcessSpecs({ specs, project }: ProcessSpecsProps) {
                    <SectionTitle title="Configuração" icon={Settings} />
                    <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                       <DisplayValue label="Fases" value={specs.technicalFeatures?.phases} />
-                      <DisplayValue label="Trifásico" value={specs.technicalFeatures?.isThreePhase === 'S' ? 'Sim' : 'Não'} />
+                      <DisplayValue label="Trifásico" value={formatBoolean(specs.technicalFeatures?.isThreePhase)} />
                       {specs.technicalFeatures?.isThreePhase === 'S' && (
                         <DisplayValue label="Tipo Ligação" value={specs.technicalFeatures?.connectionType} />
                       )}
@@ -141,7 +157,7 @@ export function ProcessSpecs({ specs, project }: ProcessSpecsProps) {
                         <DisplayValue label="Comprimento Alumínio" value={specs.aluminumLength} />
                         <DisplayValue label="Diâmetro Eixo" value={specs.axisDiameter} />
                         <DisplayValue label="Nº Voltas" value={specs.turns} highlight />
-                        <DisplayValue label="Margem Dobrada" value={specs.doubleMargin === 'S' ? 'Sim' : 'Não'} />
+                        <DisplayValue label="Margem Dobrada" value={formatBoolean(specs.doubleMargin)} />
                         <DisplayValue label="Fator de Espaço" value={specs.spaceFactor} />
                     </div>
                     {specs.materialObservation && (
@@ -198,14 +214,18 @@ export function ProcessSpecs({ specs, project }: ProcessSpecsProps) {
                       <h3 className="font-bold text-white">Dimensões da Bobina (Cotas)</h3>
                    </div>
                    <div className="p-4 flex flex-col md:flex-row items-center gap-8">
-                      <div className="bg-white p-2 rounded flex-shrink-0 border-4 border-[#333]">
-                        <img src={bobinaImage} alt="Esquema da Bobina" className="max-w-xs" />
+                      <div className="bg-[#1a1a1a] rounded-lg border border-[#3a3a3a] p-4 flex items-center justify-center flex-shrink-0 min-w-[300px]">
+                        <img 
+                           src="/Modelo Hertz - Bobina do Capacitor.png" 
+                           alt="Esquema da Bobina" 
+                           className="w-full h-auto max-h-[300px] object-contain" 
+                        />
                       </div>
                       <div className="flex-1 grid grid-cols-3 gap-3 w-full">
                          {specs.dimensions?.quotas && Object.entries(specs.dimensions.quotas).map(([key, value]) => (
                             <div key={key} className="bg-[#1a1a1a] p-2 rounded border border-[#3a3a3a] text-center">
                                <div className="text-[#666] text-xs font-bold mb-1">{key}</div>
-                               <div className="text-[#00ff88] font-mono font-bold text-lg">{value ? value.replace('mm', '') : '-'}</div>
+                               <div className="text-[#00ff88] font-mono font-bold text-lg">{typeof value === 'string' ? value.replace('mm', '') : value || '-'}</div>
                             </div>
                          ))}
                       </div>
@@ -236,7 +256,7 @@ export function ProcessSpecs({ specs, project }: ProcessSpecsProps) {
                         <DisplayValue label="Cordoalha" value={specs.components?.braidModel} />
                     </div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4">
-                        <DisplayValue label="Resistor Lateral" value={specs.components?.hasLateralResistor === 'S' ? 'Sim' : 'Não'} />
+                        <DisplayValue label="Resistor Lateral" value={formatBoolean(specs.components?.hasLateralResistor)} />
                         <DisplayValue label="Tipo Resistor" value={specs.components?.resistorType} />
                         <DisplayValue label="Série (Resistor)" value={specs.components?.resistorSeries} />
                         <DisplayValue label="Paralelo (Resistor)" value={specs.components?.resistorParallel} />
