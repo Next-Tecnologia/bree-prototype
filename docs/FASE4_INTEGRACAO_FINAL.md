@@ -1,6 +1,10 @@
-# 📋 FASE 4: Integração Final - Multi-Operador
+# FASE 4: Integração Final — Multi-Operador
 
-## ✅ Status: CONCLUÍDA
+**Contexto:** Este documento faz parte da documentação de features do MES Track-Prod. O sistema multi-operador se encaixa no módulo de Execução (Review R3). Visão geral da documentação em [README_DOCUMENTACAO.md](README_DOCUMENTACAO.md). Guia operacional em [MULTI_OPERADOR_GUIA_COMPLETO.md](MULTI_OPERADOR_GUIA_COMPLETO.md). Fases anteriores: [FASE1](FASE1_MULTI_OPERADOR.md), [FASE2](FASE2_COMPONENTES_VISUAIS.md), [FASE3](FASE3_CONTAINER_PRINCIPAL.md).
+
+---
+
+## Status: CONCLUÍDA
 
 Esta fase finalizou a integração do sistema multi-operador com o roteamento da aplicação.
 
@@ -334,6 +338,14 @@ A FASE 5 focará em testes e ajustes finais:
 - Componentes reutilizáveis
 - Configuração por props
 - Manutenção centralizada
+
+---
+
+## Referências
+
+- [FASE3 — Container Principal](FASE3_CONTAINER_PRINCIPAL.md)
+- [MULTI_OPERADOR_GUIA_COMPLETO](MULTI_OPERADOR_GUIA_COMPLETO.md)
+- [README_DOCUMENTACAO](README_DOCUMENTACAO.md)
 
 ---
 

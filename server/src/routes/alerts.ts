@@ -10,7 +10,7 @@
 import { Router, Request, Response } from 'express';
 import * as alertService from '../services/alertService.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/alerts

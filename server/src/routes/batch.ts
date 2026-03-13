@@ -11,7 +11,7 @@ import { Router, Request, Response } from 'express';
 import * as batchService from '../services/batchService.js';
 import { StartBatchDTO, FinishBatchDTO } from '../types/index.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * POST /api/batch/start

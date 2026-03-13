@@ -52,8 +52,8 @@ import autoclavesRouter from './routes/autoclaves.js';
 // Carrega variáveis de ambiente
 dotenv.config();
 
-// Configurações
-const PORT = process.env.PORT || 3001;
+// Configurações (dev: 3001, produção/Docker: 7001)
+const PORT = process.env.PORT || (process.env.NODE_ENV === 'production' ? 7001 : 3001);
 const CORS_ORIGIN = process.env.CORS_ORIGIN || '*';
 
 // Cria aplicação Express

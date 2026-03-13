@@ -1,6 +1,10 @@
-# 📋 FASE 3: Container Principal - Multi-Operador
+# FASE 3: Container Principal — Multi-Operador
 
-## ✅ Status: CONCLUÍDA
+**Contexto:** Este documento faz parte da documentação de features do MES Track-Prod. O sistema multi-operador se encaixa no módulo de Execução (Review R3). Visão geral da documentação em [README_DOCUMENTACAO.md](README_DOCUMENTACAO.md). Guia operacional em [MULTI_OPERADOR_GUIA_COMPLETO.md](MULTI_OPERADOR_GUIA_COMPLETO.md).
+
+---
+
+## Status: CONCLUÍDA
 
 Esta fase implementou o componente container principal que une todos os elementos do sistema multi-operador.
 
@@ -370,7 +374,15 @@ z-0:  Conteúdo normal
 
 ---
 
-## 🚀 Próximos Passos (FASE 4)
+## Referências
+
+- [FASE2 — Componentes Visuais](FASE2_COMPONENTES_VISUAIS.md) | [FASE4 — Integração Final](FASE4_INTEGRACAO_FINAL.md)
+- [MULTI_OPERADOR_GUIA_COMPLETO](MULTI_OPERADOR_GUIA_COMPLETO.md)
+- [README_DOCUMENTACAO](README_DOCUMENTACAO.md)
+
+---
+
+## Próximos Passos (FASE 4)
 
 A FASE 4 criará a página principal:
 - `src/pages/MultiOperatorSoldaAluminioStation.tsx`

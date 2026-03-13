@@ -7,7 +7,7 @@
 import { Router, Request, Response } from 'express';
 import * as productService from '../services/productService.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/products/:code

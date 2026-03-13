@@ -10,7 +10,7 @@
 import { Router, Request, Response } from 'express';
 import * as machineService from '../services/machineService.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/machines

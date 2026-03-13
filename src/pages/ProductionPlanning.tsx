@@ -14,6 +14,7 @@ import { api } from '../services/api';
 import { Project, ProductionOrder } from '../types';
 import { useNavigate } from 'react-router-dom';
 import { OccupationGrid } from '../components/OccupationGrid';
+import { LoadingSpinner } from '../components/LoadingSpinner';
 
 interface ProductionPlanningProps {
   onBack?: () => void;
@@ -29,6 +30,7 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
   const [projectOrders, setProjectOrders] = useState<Record<string, ProductionOrder[]>>({});
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   
   // Form Create Order
   const [newOrderQuantity, setNewOrderQuantity] = useState('');
@@ -40,18 +42,20 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
   }, []);
 
   const loadData = async () => {
+    setLoading(true);
     try {
       const [projectsData, ordersData, schedulesData] = await Promise.all([
         api.projects.getAll(),
         api.productionOrders.getAll(),
         api.advancedScheduling.getAllSchedules()
       ]);
-      // Filtrar projetos planejados ou em progresso
-      setProjects(projectsData.filter((p: Project) => p.status === 'planned' || p.status === 'in-progress'));
-      setOrders(ordersData);
+      setProjects((projectsData as Project[]).filter((p) => p.status === 'planned' || p.status === 'in-progress'));
+      setOrders(ordersData as ProductionOrder[]);
       setSchedules(schedulesData);
     } catch (error) {
       console.error('Erro ao carregar dados:', error);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -142,6 +146,14 @@ export function ProductionPlanning({ onBack }: ProductionPlanningProps) {
     if (onBack) onBack();
     else navigate('/');
   };
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-[#121212] flex items-center justify-center">
+        <LoadingSpinner size="lg" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#121212] p-6 text-gray-100">

@@ -1,7 +1,7 @@
-import express from 'express';
+import express, { Router } from 'express';
 import { calculateGanttSchedule, validateNewOrder } from '../services/schedulingService.js';
 
-const router = express.Router();
+const router: Router = express.Router();
 
 /**
  * GET /api/scheduling/gantt

@@ -11,7 +11,7 @@ import { Router, Request, Response } from 'express';
 import * as projectService from '../services/projectService.js';
 import { CreateProjectDTO, UpdateProjectDTO } from '../types/index.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/projects

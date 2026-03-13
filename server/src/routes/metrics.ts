@@ -10,7 +10,7 @@
 import { Router, Request, Response } from 'express';
 import * as metricsService from '../services/metricsService.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/metrics/dashboard

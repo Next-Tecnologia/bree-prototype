@@ -18,7 +18,7 @@ import {
   FinishSessionDTO
 } from '../types/index.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * POST /api/production/start-session

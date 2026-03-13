@@ -10,7 +10,7 @@
 import { Router, Request, Response } from 'express';
 import * as operatorService from '../services/operatorService.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/operators

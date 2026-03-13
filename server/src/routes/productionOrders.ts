@@ -1,7 +1,7 @@
-import express from 'express';
+import express, { Router } from 'express';
 import * as productionOrderService from '../services/productionOrderService.js';
 
-const router = express.Router();
+const router: Router = express.Router();
 
 /**
  * Cria uma nova Ordem de Produção

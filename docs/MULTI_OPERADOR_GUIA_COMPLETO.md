@@ -627,10 +627,11 @@ R: É possível digitar códigos manualmente como fallback.
 
 ### Recursos
 
-- [Documentação FASE 1](./FASE1_MULTI_OPERADOR.md)
-- [Documentação FASE 2](./FASE2_COMPONENTES_VISUAIS.md)
-- [Documentação FASE 3](./FASE3_CONTAINER_PRINCIPAL.md)
-- [Documentação FASE 4](./FASE4_INTEGRACAO_FINAL.md)
+- [README_DOCUMENTACAO](README_DOCUMENTACAO.md) — Guia mestre da documentação
+- [Documentação FASE 1](FASE1_MULTI_OPERADOR.md)
+- [Documentação FASE 2](FASE2_COMPONENTES_VISUAIS.md)
+- [Documentação FASE 3](FASE3_CONTAINER_PRINCIPAL.md)
+- [Documentação FASE 4](FASE4_INTEGRACAO_FINAL.md)
 - [README do Componente](../src/components/MultiOperator/README.md)
 
 ---

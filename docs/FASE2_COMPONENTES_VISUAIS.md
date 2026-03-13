@@ -1,6 +1,10 @@
-# 📋 FASE 2: Componentes Visuais - Multi-Operador
+# FASE 2: Componentes Visuais — Multi-Operador
 
-## ✅ Status: CONCLUÍDA
+**Contexto:** Este documento faz parte da documentação de features do MES Track-Prod. O sistema multi-operador se encaixa no módulo de Execução (Review R3). Visão geral da documentação em [README_DOCUMENTACAO.md](README_DOCUMENTACAO.md). Guia operacional em [MULTI_OPERADOR_GUIA_COMPLETO.md](MULTI_OPERADOR_GUIA_COMPLETO.md).
+
+---
+
+## Status: CONCLUÍDA
 
 Esta fase implementou todos os componentes visuais necessários para o sistema multi-operador.
 
@@ -310,7 +314,15 @@ Para testar todos os estados visuais:
 
 ---
 
-## 🚀 Próximos Passos (FASE 3)
+## Referências
+
+- [FASE1 — Estrutura Base](FASE1_MULTI_OPERADOR.md) | [FASE3 — Container Principal](FASE3_CONTAINER_PRINCIPAL.md)
+- [MULTI_OPERADOR_GUIA_COMPLETO](MULTI_OPERADOR_GUIA_COMPLETO.md)
+- [README_DOCUMENTACAO](README_DOCUMENTACAO.md)
+
+---
+
+## Próximos Passos (FASE 3)
 
 A FASE 3 criará o componente container principal:
 - `MultiOperatorWeldingStation.tsx`

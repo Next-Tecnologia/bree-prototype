@@ -1,3 +1,4 @@
+// Tipos compartilhados (fonte única em shared/types; duplicados aqui para build do server)
 export type StationStatus = 'active' | 'idle' | 'waiting' | 'maintenance';
 export type ProjectStatus = 'planned' | 'in-progress' | 'completed' | 'paused' | 'draft';
 export type WorkItemStatus = 'in-progress' | 'completed' | 'failed' | 'burned';

@@ -7,7 +7,7 @@
 import { Router, Request, Response } from 'express';
 import * as materialService from '../services/materialService.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/materials

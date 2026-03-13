@@ -11,7 +11,7 @@ import { Router, Request, Response } from 'express';
 import * as qualityService from '../services/qualityService.js';
 import { QualityTestDTO } from '../types/index.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * POST /api/quality/test

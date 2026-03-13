@@ -4,10 +4,10 @@
  * Gerencia slots de autoclave e scanner do operador
  */
 
-import express from 'express';
+import express, { Router } from 'express';
 import { supabase } from '../config/supabase.js';
 
-const router = express.Router();
+const router: Router = express.Router();
 
 /**
  * GET /api/machines/:machineId/autoclave-slots

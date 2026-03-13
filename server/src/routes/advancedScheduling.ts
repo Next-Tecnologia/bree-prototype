@@ -8,7 +8,7 @@ import { Router } from 'express';
 import * as advancedSchedulingService from '../services/advancedSchedulingService.js';
 import { supabase } from '../config/supabase.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * POST /api/advanced-scheduling/schedule

@@ -7,7 +7,7 @@
 import { Router } from 'express';
 import * as capacityService from '../services/capacityService.js';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/capacity

@@ -2,7 +2,7 @@ import { Router, Request, Response } from 'express';
 import path from 'path';
 import fs from 'fs';
 
-const router = Router();
+const router: Router = Router();
 
 /**
  * GET /api/documents/view
