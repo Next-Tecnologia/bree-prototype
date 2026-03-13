@@ -1,6 +1,7 @@
 # ============================================
 # MULTI-STAGE DOCKERFILE - SISTEMA MES
 # Container único: Backend Express + Frontend React
+# Projeto usa pnpm (monorepo com root + server)
 # ============================================
 
 # ============================================
@@ -8,14 +9,16 @@
 # ============================================
 FROM node:20-alpine AS frontend-builder
 
+RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+
 WORKDIR /app
 
-# Copia package files do frontend
-COPY package*.json ./
+# Copia arquivos do workspace pnpm (necessário para install)
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY server/package.json ./server/
 
-# Instala dependências (incluindo dev para build)
-# --include=dev garante instalação das devDeps mesmo com NODE_ENV=production
-RUN npm ci --include=dev --ignore-scripts
+# Instala dependências (usa lockfile existente)
+RUN pnpm install --frozen-lockfile
 
 # Copia código fonte do frontend
 COPY index.html ./
@@ -28,28 +31,29 @@ COPY public/ ./public/
 COPY src/ ./src/
 
 # Build do frontend (gera pasta dist/)
-RUN npm run build
+RUN pnpm run build
 
 # ============================================
 # STAGE 2: Build Backend
 # ============================================
 FROM node:20-alpine AS backend-builder
 
+RUN corepack enable && corepack prepare pnpm@9.15.0 --activate
+
 WORKDIR /app
 
-# Copia package files do backend
-COPY server/package*.json ./
+# Copia arquivos do workspace pnpm
+COPY pnpm-lock.yaml pnpm-workspace.yaml package.json ./
+COPY server/package.json server/tsconfig.json ./server/
 
-# Instala dependências (incluindo dev para compilar TypeScript)
-# --include=dev garante instalação das devDeps mesmo com NODE_ENV=production
-RUN npm ci --include=dev --ignore-scripts
+# Instala dependências
+RUN pnpm install --frozen-lockfile
 
 # Copia código fonte do backend
-COPY server/tsconfig.json ./
-COPY server/src/ ./src/
+COPY server/src/ ./server/src/
 
-# Compila TypeScript para JavaScript
-RUN npm run build
+# Compila TypeScript para JavaScript (output: server/dist)
+RUN pnpm --filter capacitor-production-backend build
 
 # ============================================
 # STAGE 3: Runtime Production
@@ -69,17 +73,14 @@ RUN apk add --no-cache tzdata
 
 WORKDIR /app
 
-# Copia package files do backend
-COPY server/package*.json ./
+# Copia package.json do backend e instala apenas deps de produção
+COPY server/package.json ./
+RUN npm install --omit=dev --ignore-scripts && npm cache clean --force
 
-# Instala APENAS dependências de produção
-RUN npm ci --only=production --ignore-scripts && \
-    npm cache clean --force
+# Copia backend compilado
+COPY --from=backend-builder /app/server/dist ./dist
 
-# Copia backend compilado do stage anterior
-COPY --from=backend-builder /app/dist ./dist
-
-# Copia frontend buildado do stage anterior
+# Copia frontend buildado
 COPY --from=frontend-builder /app/dist ./public
 
 # Cria diretório para migrations (caso necessário)
